@@ -253,6 +253,24 @@ The API uses GitHub search, last updated first, with at most 100 results.
 `truncated` is true when GitHub has more. `review` is the newest CroCode review
 of the pull request, or `null`. A GitHub failure returns `502`.
 
+### `GET /api/v1/installations/{id}/app-access`
+
+Compares GitHub App access with what CroCode needs.
+The API calls GitHub with the App JWT and caches the result for 60 seconds.
+
+```json
+{
+  "app_missing": ["issues: read", "issue_comment events"],
+  "installation_missing": ["issues: read", "issue_comment events"],
+  "app_settings_url": "https://github.com/settings/apps/crocode-bot"
+}
+```
+
+`app_missing` lists what the App settings lack. `installation_missing` lists
+what this installation has not approved. Both are empty when access is
+complete. The dashboard shows a notice when `installation_missing` is not
+empty. A GitHub failure returns `502`.
+
 ### `GET /api/v1/reviews/{id}`
 
 One review with its findings.

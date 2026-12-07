@@ -38,6 +38,7 @@ pub struct AppState {
     pub settings: Arc<settings::Settings>,
     pub auth: Arc<api::AuthCache>,
     pub pulls: Arc<api::PullCache>,
+    pub app_access: Arc<api::AppAccessCache>,
     pub vulnerability_checks: Arc<vulnerabilities::CheckHistory>,
     pub webhook_key: Arc<digest::WebhookKey>,
 }
@@ -105,6 +106,7 @@ async fn main() -> Result<()> {
         settings,
         auth: Arc::default(),
         pulls: Arc::default(),
+        app_access: Arc::default(),
         vulnerability_checks: Arc::default(),
     };
 
