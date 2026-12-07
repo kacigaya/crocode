@@ -32,10 +32,6 @@ export default async function InstallationLayout({
   return (
     <>
       <PageHeader
-        crumbs={[
-          { label: "Installations", href: "/installations" },
-          { label: installation.account_login },
-        ]}
         leading={
           <Avatar
             name={installation.account_login}
@@ -54,7 +50,7 @@ export default async function InstallationLayout({
             <span className="font-mono tabular-nums">{installation.id}</span>
           </>
         }
-        meta={
+        badges={
           <>
             {installation.suspended ? (
               <Badge variant="warning">Suspended on GitHub</Badge>

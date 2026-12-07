@@ -11,6 +11,7 @@
 - Docs routes live at `/docs` and `/docs/[[...slug]]`. Navigation and metadata live in `lib/docs-nav.ts`. Article sections live in `lib/docs-content.tsx`.
 - Docs use React components with no Markdown dependency. Keep guides aligned with `../README.md`, `../docs/`, and `../docker/README.md`.
 - Run `bun run scripts/smoke.ts` after the build to check the standalone dashboard and public docs routes.
+- The standalone build has no static assets. To open it in a browser, copy `.next/static` to `.next/standalone/.next/static` and `public` to `.next/standalone/public`, as the Dockerfile does.
 - GitHub Pages uses the static app in `site/`. Run `bun run build:docs` and `bun run scripts/check-docs-export.ts`. Output: `site/out/`. Default base path: `/crocode`.
 - `.github/workflows/pages.yml` at the repository root checks pull requests and deploys pushes to `main`. Pages uses the GitHub Actions source. `lib/docs-site.ts` holds the public docs URL.
 

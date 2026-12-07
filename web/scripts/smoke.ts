@@ -615,7 +615,8 @@ try {
   assert.ok(!detail.includes('<script>alert("summary")</script>'));
   assert.ok(detail.includes("&lt;script&gt;"));
   assert.ok(!detail.includes('<img src=x onerror="alert(1)">'));
-  assert.match(detail, /24\.4K in · 512 out/);
+  assert.match(detail, /Input tokens<\/dt><dd[^>]*>24\.4K</);
+  assert.match(detail, /Output tokens<\/dt><dd[^>]*>512</);
   assert.match(detail, /Static analysis/);
   assert.match(detail, /python\.lang\.security\.audit\.subprocess-shell-true/);
   assert.ok(detail.includes("src/&lt;b&gt;auth&lt;/b&gt;.py"), "SAST paths render as text");
