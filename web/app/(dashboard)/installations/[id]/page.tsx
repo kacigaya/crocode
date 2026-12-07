@@ -13,7 +13,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Card,
-  CardAction,
   CardDescription,
   CardFooter,
   CardHeader,
@@ -29,11 +28,13 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Meter } from "@/components/ui/meter";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { api, optionalApi } from "@/lib/api";
 import { formatSeconds, validCursor, validInstallationId } from "@/lib/format";
 import {
   type Agents,
   type Installation,
+  type OpenPull,
   type OpenPulls,
   type Review,
   SEVERITIES,
@@ -89,14 +90,51 @@ export default async function InstallationPage({
   ).replace(/\/$/, "");
   const oldest = reviews.at(-1)?.created_at;
   const finished = stats.succeeded + stats.failed;
-  const unreviewed = pulls?.pulls.filter((p) => !p.review).length ?? 0;
+  const attention =
+    pulls?.pulls.filter((p) => !p.review || p.review.status === "failed") ??
+    [];
   const severity = new Map(stats.severity.map((s) => [s.name, s.count]));
+
+  const canRequest =
+    installation.can_admin &&
+    installation.settings.enabled &&
+    !installation.suspended;
+  const pullsPanel = (list: OpenPull[], title: string, description: string) =>
+    pulls === null ? (
+      <div className="p-4 sm:p-5">
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertTitle>Cannot load open pull requests</AlertTitle>
+          <AlertDescription>
+            GitHub did not answer. Reload the page to try again. Review data is
+            not affected.
+          </AlertDescription>
+        </Alert>
+      </div>
+    ) : list.length === 0 ? (
+      <Empty className="py-10">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <GitPullRequest aria-hidden="true" />
+          </EmptyMedia>
+          <EmptyTitle className="text-base">{title}</EmptyTitle>
+          <EmptyDescription>{description}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    ) : (
+      <OpenPullsTable
+        pulls={list}
+        webUrl={webUrl}
+        installationId={installation.id}
+        canRequest={canRequest}
+      />
+    );
 
   return (
     <>
       <StatGrid
         label={`Review statistics, last ${stats.days} days`}
-        className="sm:grid-cols-3 lg:grid-cols-5"
+        className="lg:grid-cols-5"
         stats={[
           {
             label: "Open pull requests",
@@ -104,9 +142,9 @@ export default async function InstallationPage({
               ? `${pulls.pulls.length}${pulls.truncated ? "+" : ""}`
               : "–",
             hint: pulls
-              ? unreviewed > 0
-                ? `${unreviewed} not reviewed`
-                : "All have a review"
+              ? attention.length > 0
+                ? `${attention.length} need attention`
+                : "None need attention"
               : "GitHub did not answer",
           },
           {
@@ -172,61 +210,118 @@ export default async function InstallationPage({
         </Alert>
       )}
 
-      <Card className="overflow-hidden">
-        <CardHeader className="border-b p-4 sm:p-5">
-          <CardTitle render={<h2 />} className="text-sm">
-            Open pull requests
-          </CardTitle>
-          <CardDescription>
-            Live from GitHub, last updated first, with the newest CroCode
-            review of each.
-          </CardDescription>
-        </CardHeader>
-        {pulls === null ? (
-          <CardPanel className="p-4 sm:p-5">
-            <Alert variant="warning">
-              <AlertTriangle />
-              <AlertTitle>Cannot load open pull requests</AlertTitle>
-              <AlertDescription>
-                GitHub did not answer. Reload the page to try again. Review
-                data below is not affected.
-              </AlertDescription>
-            </Alert>
-          </CardPanel>
-        ) : pulls.pulls.length === 0 ? (
-          <Empty className="py-10">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <GitPullRequest aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle className="text-base">No open pull requests</EmptyTitle>
-              <EmptyDescription>
-                Open a pull request in a repository of{" "}
-                {installation.account_login}. CroCode reviews it when reviews
-                are on.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <>
-            <OpenPullsTable
-              pulls={pulls.pulls}
-              webUrl={webUrl}
-              installationId={installation.id}
-              canRequest={
-                installation.can_admin &&
-                installation.settings.enabled &&
-                !installation.suspended
-              }
-            />
-            {pulls.truncated && (
-              <CardFooter className="border-t px-4 py-3 sm:px-5 text-xs text-muted-foreground">
-                GitHub returned the {pulls.pulls.length} most recently updated
-                pull requests that you can access.
+      <Card render={<section aria-labelledby="work-title" />} className="overflow-hidden">
+        <h2 id="work-title" className="sr-only">
+          Pull requests and reviews
+        </h2>
+        <Tabs defaultValue={before ? "reviews" : "attention"} className="gap-0">
+          <TabsList
+            variant="underline"
+            className="w-full max-w-full justify-start overflow-x-auto border-b px-2 sm:px-3"
+          >
+            <TabsTab value="attention" className="grow-0">
+              Needs attention
+              <span className="tabular-nums text-muted-foreground">
+                {pulls ? attention.length : "–"}
+              </span>
+            </TabsTab>
+            <TabsTab value="open" className="grow-0">
+              All open
+              <span className="tabular-nums text-muted-foreground">
+                {pulls ? `${pulls.pulls.length}${pulls.truncated ? "+" : ""}` : "–"}
+              </span>
+            </TabsTab>
+            <TabsTab value="reviews" className="grow-0">
+              {before ? "Older reviews" : "Recent reviews"}
+            </TabsTab>
+          </TabsList>
+          <TabsPanel value="attention" keepMounted>
+            {pullsPanel(
+              attention,
+              "Nothing needs attention",
+              "Every open pull request has a review that did not fail.",
+            )}
+            {pulls && pulls.pulls.length > 0 && (
+              <CardFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
+                Open pull requests with no review or a failed review. Live from
+                GitHub, last updated first.
               </CardFooter>
             )}
-          </>
-        )}
+          </TabsPanel>
+          <TabsPanel value="open" keepMounted>
+            {pullsPanel(
+              pulls?.pulls ?? [],
+              "No open pull requests",
+              `Open a pull request in a repository of ${installation.account_login}. CroCode reviews it when reviews are on.`,
+            )}
+            {pulls && pulls.pulls.length > 0 && (
+              <CardFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
+                {pulls.truncated
+                  ? `GitHub returned the ${pulls.pulls.length} most recently updated pull requests that you can access.`
+                  : "Live from GitHub, last updated first, with the newest CroCode review of each."}
+              </CardFooter>
+            )}
+          </TabsPanel>
+          <TabsPanel value="reviews" keepMounted>
+            {reviews.length === 0 ? (
+              <Empty className="py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <History aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle className="text-base">
+                    {before ? "No older reviews" : "No reviews yet"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {before
+                      ? `CroCode keeps reviews for ${stats.days} days.`
+                      : installation.settings.enabled
+                        ? "Open or update a pull request in a repository where the app is installed."
+                        : "Reviews are off. Turn them on in Settings to review new pull requests."}
+                  </EmptyDescription>
+                </EmptyHeader>
+                {!before && !installation.settings.enabled && (
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      render={<Link href={`/installations/${id}/settings`} />}
+                    >
+                      Open settings
+                    </Button>
+                  </EmptyContent>
+                )}
+              </Empty>
+            ) : (
+              <ReviewsTable reviews={reviews} />
+            )}
+            {((reviews.length === PAGE_SIZE && oldest) || before) && (
+              <CardFooter className="flex-row flex-wrap gap-2 border-t px-4 py-3 sm:px-5">
+                {before && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    render={<Link href={`/installations/${id}`} />}
+                  >
+                    Back to latest
+                  </Button>
+                )}
+                {reviews.length === PAGE_SIZE && oldest && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  render={
+                    <Link
+                      href={`/installations/${id}?${new URLSearchParams({ before: oldest })}`}
+                    />
+                  }
+                >
+                  Load older reviews
+                </Button>
+                )}
+              </CardFooter>
+            )}
+          </TabsPanel>
+        </Tabs>
       </Card>
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -261,13 +356,12 @@ export default async function InstallationPage({
       <Card className="overflow-hidden">
         <CardHeader className="border-b p-4 sm:p-5">
           <CardTitle render={<h2 />} className="text-sm">
-            Agent health and usage
+            Agents
           </CardTitle>
           <CardDescription>
-            Harness shows whether the agent CLI answered its last model list
-            check in the sandbox. It does not test credentials. Time and tokens
-            cover this installation for the last {stats.days} days, as each
-            CLI reports them.
+            Harness is the last model list check in the sandbox. It does not
+            test credentials. Usage covers the last {stats.days} days, as each
+            CLI reports it.
           </CardDescription>
         </CardHeader>
         <AgentHealthTable
@@ -275,71 +369,6 @@ export default async function InstallationPage({
           usage={stats.agents ?? []}
           days={stats.days}
         />
-      </Card>
-
-      <Card className="overflow-hidden">
-        <CardHeader className="border-b p-4 sm:p-5">
-          <CardTitle render={<h2 />} className="text-sm">
-            {before ? "Older reviews" : "Recent reviews"}
-          </CardTitle>
-          {before && (
-            <CardAction className="self-center">
-              <Button
-                variant="outline"
-                size="sm"
-                render={<Link href={`/installations/${id}`} />}
-              >
-                Back to latest
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        {reviews.length === 0 ? (
-          <Empty className="py-10">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <History aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle className="text-base">
-                {before ? "No older reviews" : "No reviews yet"}
-              </EmptyTitle>
-              <EmptyDescription>
-                {before
-                  ? `CroCode keeps reviews for ${stats.days} days.`
-                  : installation.settings.enabled
-                    ? "Open or update a pull request in a repository where the app is installed."
-                    : "Reviews are off. Turn them on in Settings to review new pull requests."}
-              </EmptyDescription>
-            </EmptyHeader>
-            {!before && !installation.settings.enabled && (
-              <EmptyContent>
-                <Button
-                  variant="outline"
-                  render={<Link href={`/installations/${id}/settings`} />}
-                >
-                  Open settings
-                </Button>
-              </EmptyContent>
-            )}
-          </Empty>
-        ) : (
-          <ReviewsTable reviews={reviews} />
-        )}
-        {reviews.length === PAGE_SIZE && oldest && (
-          <CardFooter className="border-t px-4 py-3 sm:px-5">
-            <Button
-              variant="outline"
-              size="sm"
-              render={
-                <Link
-                  href={`/installations/${id}?${new URLSearchParams({ before: oldest })}`}
-                />
-              }
-            >
-              Load older reviews
-            </Button>
-          </CardFooter>
-        )}
       </Card>
     </>
   );

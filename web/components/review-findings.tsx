@@ -9,18 +9,37 @@ import {
   MultiFileDiff,
   PatchDiff,
 } from "@pierre/diffs/react";
-import { useMemo } from "react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import { useMemo, useState } from "react";
 import { severityColor, StatusBadge } from "@/components/status-badge";
 import { useIsDark } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/ui/segmented-control";
+import { fileAnchor, groupFindings, severityRank } from "@/lib/findings";
 import { filePatch, newSideLines } from "@/lib/patch";
-import { SEVERITIES, type Finding, type ReviewFile } from "@/lib/types";
+import {
+  SEVERITIES,
+  type Finding,
+  type ReviewFile,
+  type Severity,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type ThemeType = "system" | "light" | "dark";
+type Filter = Severity | "all";
 
-const rank = (f: Finding) => SEVERITIES.indexOf(f.severity);
+const severityEdge: Record<Severity, string> = {
+  critical: "border-s-destructive",
+  high: "border-s-destructive/70",
+  medium: "border-s-warning",
+  low: "border-s-info",
+  info: "border-s-muted-foreground/50",
+};
 
 /**
  * Findings grouped by file. A file with a stored patch shows its PR diff with
@@ -36,57 +55,65 @@ export function ReviewFindings({
 }) {
   const dark = useIsDark();
   const themeType: ThemeType = dark === null ? "system" : dark ? "dark" : "light";
+  const [filter, setFilter] = useState<Filter>("all");
   const patches = new Map(files.map((f) => [f.path, f.patch]));
-  const groups = new Map<string, Finding[]>();
-  for (const finding of findings) {
-    groups.set(finding.path, [...(groups.get(finding.path) ?? []), finding]);
-  }
-  // Worst severity first, then path.
-  const ordered = [...groups].sort(
-    ([a, fa], [b, fb]) =>
-      Math.min(...fa.map(rank)) - Math.min(...fb.map(rank)) || a.localeCompare(b),
-  );
+  const present = SEVERITIES.map((severity) => ({
+    severity,
+    count: findings.filter((f) => f.severity === severity).length,
+  })).filter(({ count }) => count > 0);
   return (
-    <div className="space-y-6">
-      {ordered.length > 1 && (
-        <Card render={<nav />} aria-label="Files with findings">
-          <ol className="divide-y text-sm">
-            {ordered.map(([path, list], index) => {
-              const worst = SEVERITIES[Math.min(...list.map(rank))];
-              return (
-                <li key={path}>
-                  <a
-                    href={`#file-${index}`}
-                    className="flex items-center gap-2.5 rounded-sm px-4 py-2 hover:bg-accent sm:px-5"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn("size-2 shrink-0 rounded-full", severityColor[worst])}
-                    />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {path}
-                    </span>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {list.length} {list.length === 1 ? "finding" : "findings"}
-                      <span className="sr-only">, worst is {worst}</span>
-                    </span>
-                  </a>
-                </li>
-              );
-            })}
-          </ol>
-        </Card>
+    <div className="space-y-4">
+      {present.length > 1 && (
+        <SegmentedControl
+          size="sm"
+          aria-label="Show findings by severity"
+          className="max-w-full justify-start overflow-x-auto"
+          render={
+            <RadioGroup
+              value={filter}
+              onValueChange={(value) => setFilter(value as Filter)}
+            />
+          }
+        >
+          <Radio.Root value="all" nativeButton render={<SegmentedControlItem />}>
+            All
+            <span className="tabular-nums text-muted-foreground">
+              {findings.length}
+            </span>
+          </Radio.Root>
+          {present.map(({ severity, count }) => (
+            <Radio.Root
+              key={severity}
+              value={severity}
+              nativeButton
+              render={<SegmentedControlItem />}
+            >
+              <span
+                aria-hidden="true"
+                className={cn("size-2 rounded-full", severityColor[severity])}
+              />
+              <span className="capitalize">{severity}</span>
+              <span className="tabular-nums text-muted-foreground">{count}</span>
+            </Radio.Root>
+          ))}
+        </SegmentedControl>
       )}
-      {ordered.map(([path, list], index) => (
-        <FileFindings
-          key={path}
-          id={`file-${index}`}
-          path={path}
-          patch={patches.get(path) ?? null}
-          findings={list.toSorted((a, b) => a.line - b.line || rank(a) - rank(b))}
-          themeType={themeType}
-        />
-      ))}
+      {groupFindings(findings).map(({ path, findings: list }, index) => {
+        const shown =
+          filter === "all" ? list : list.filter((f) => f.severity === filter);
+        return shown.length === 0 ? null : (
+          <FileFindings
+            key={path}
+            id={fileAnchor(index)}
+            path={path}
+            patch={patches.get(path) ?? null}
+            findings={shown.toSorted(
+              (a, b) => a.line - b.line || severityRank(a) - severityRank(b),
+            )}
+            themeType={themeType}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -195,7 +222,12 @@ function FindingNote({
       ? `${finding.start_line}–${finding.line}`
       : String(finding.line);
   return (
-    <article className="space-y-2 bg-background px-4 py-3 font-sans">
+    <article
+      className={cn(
+        "space-y-2 border-s-3 bg-background px-4 py-3 font-sans",
+        severityEdge[finding.severity],
+      )}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge value={finding.severity} />
         <Badge variant="outline" className="capitalize">

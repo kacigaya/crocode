@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/table";
 import { formatCount, formatSeconds } from "@/lib/format";
 import type { AgentHealth, AgentUsage, Agents } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** Enabled agents first, then agents that only appear in review history. */
 export function agentRows(agents: Agents | null, usage: AgentUsage[]) {
@@ -39,9 +40,16 @@ function Harness({
     );
   return (
     <div className="flex flex-col items-start gap-1">
-      <Badge variant={health.available ? "success" : "error"}>
+      <span className="flex items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 rounded-full",
+            health.available ? "bg-success" : "bg-destructive",
+          )}
+        />
         {health.available ? "Available" : "Unavailable"}
-      </Badge>
+      </span>
       <span className="text-xs text-muted-foreground">
         Checked <TimeAgo value={health.checked_at} />
       </span>

@@ -391,15 +391,15 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
           <li>Save the settings.</li>
         </ol>
         <p>The model list shows the models that each agent reports. For Claude, it shows the aliases and the versioned models from the Anthropic Models API. The worker checks them at start and every 6 hours.</p>
-        <p>The <strong>Overview</strong> tab shows open pull requests and the state of their newest review. It also shows review totals, reviews per day, and findings by severity for the last 30 days.</p>
-        <p>The <strong>Agent health and usage</strong> card shows whether each agent CLI answered its last model list check in the sandbox. This check does not test credentials. The card also shows reviews, median agent time, token counts, and models for each agent. Token counts appear only when the agent CLI reports them.</p>
+        <p>The <strong>Overview</strong> tab shows review totals, reviews per day, and findings by severity for the last 30 days. One card holds three tabs. <strong>Needs attention</strong> lists open pull requests with no review or a failed review. <strong>All open</strong> lists every open pull request and the state of its newest review. <strong>Recent reviews</strong> lists review runs, newest first.</p>
+        <p>The <strong>Agents</strong> card shows whether each agent CLI answered its last model list check in the sandbox. This check does not test credentials. The card also shows reviews, median agent time, token counts, and models for each agent. Token counts appear only when the agent CLI reports them.</p>
         <p>Only the account owner or an active organization admin can change settings. The server checks this access again when you save. Repository config can override the installation’s agent and model.</p>
       </>,
     },
     {
       id: "reviews", title: "Read a review",
       content: <>
-        <p>Open a review from the installation overview. The page shows the pull request state, branches, and size from GitHub. The <strong>Summary</strong> tab shows the agent summary, agent, model, and attempts. The <strong>Findings</strong> tab shows each finding in its diff. The <strong>Timeline</strong> tab lists every review of the pull request.</p>
+        <p>Open a review from the installation overview. The header shows the pull request state, author, branches, and size from GitHub. A bar under it shows the review status and the findings by severity. The <strong>Findings</strong> tab shows each finding in its diff. Use the severity filter to show one severity. The <strong>Summary</strong> tab shows the agent summary. A side panel lists the files with findings, the run details such as agent, model, tokens, and attempts, and every review of the pull request. On small screens, the panel is under the tabs.</p>
         <Table headings={["Status", "Meaning"]} rows={[
           ["queued", "Waiting for a worker."], ["running", "A worker claimed the job."],
           ["succeeded", "The review finished."], ["failed", "The job failed."],

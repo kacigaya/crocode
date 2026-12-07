@@ -10,6 +10,7 @@ export function PageHeader({
   title,
   description,
   leading,
+  badges,
   meta,
   actions,
 }: {
@@ -17,6 +18,8 @@ export function PageHeader({
   title: React.ReactNode;
   description?: React.ReactNode;
   leading?: React.ReactNode;
+  /** Short status badges shown next to the title. */
+  badges?: React.ReactNode;
   meta?: React.ReactNode;
   actions?: React.ReactNode;
 }) {
@@ -54,9 +57,14 @@ export function PageHeader({
         <div className="flex min-w-0 items-start gap-3">
           {leading}
           <div className="min-w-0">
-            <h1 className="text-balance break-words text-2xl font-semibold">
-              {title}
-            </h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-balance break-words text-2xl font-semibold">
+                {title}
+              </h1>
+              {badges && (
+                <div className="flex flex-wrap items-center gap-2">{badges}</div>
+              )}
+            </div>
             {description && (
               <p className="mt-1 text-pretty text-sm text-muted-foreground">
                 {description}
@@ -94,9 +102,18 @@ export function StatGrid({
 }) {
   return (
     <section aria-label={label}>
-      <dl className={cn("grid grid-cols-2 gap-3 sm:gap-4", className)}>
+      <Card
+        render={<dl />}
+        className={cn(
+          "grid grid-cols-2 gap-px overflow-hidden bg-border",
+          className,
+        )}
+      >
         {stats.map((stat) => (
-          <Card key={stat.label} render={<div />} className="p-4 sm:p-5">
+          <div
+            key={stat.label}
+            className="flex flex-col bg-card p-4 max-lg:last:odd:col-span-2 sm:p-5"
+          >
             <dt className="text-sm text-muted-foreground">{stat.label}</dt>
             <dd className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">
               {stat.value}
@@ -107,9 +124,9 @@ export function StatGrid({
                 {stat.hint}
               </dd>
             )}
-          </Card>
+          </div>
         ))}
-      </dl>
+      </Card>
     </section>
   );
 }

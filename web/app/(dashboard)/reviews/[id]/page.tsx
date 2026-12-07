@@ -31,6 +31,7 @@ import {
   type ReviewDetail,
   SEVERITIES,
 } from "@/lib/types";
+import { fileAnchor, groupFindings } from "@/lib/findings";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Review" };
@@ -103,10 +104,8 @@ export default async function ReviewPage({
   const showControls =
     installation.can_admin &&
     (canCancel(review.status) || (canRetry(review.status) && newest));
-  const tokens =
-    review.input_tokens === null && review.output_tokens === null
-      ? "Not reported"
-      : `${formatCount(review.input_tokens) ?? "–"} in · ${formatCount(review.output_tokens) ?? "–"} out`;
+  const groups = groupFindings(findings);
+  const posted = findings.filter((f) => f.published).length;
   const details = [
     ["Agent", review.agent ?? "Not picked yet"],
     ["Model", review.model ?? "Agent default"],
@@ -119,7 +118,8 @@ export default async function ReviewPage({
           : review.agent_duration_ms / 1000,
       ) ?? "–",
     ],
-    ["Tokens", tokens],
+    ["Input tokens", formatCount(review.input_tokens) ?? "Not reported"],
+    ["Output tokens", formatCount(review.output_tokens) ?? "Not reported"],
     [
       "Cached input",
       formatCount(review.cached_input_tokens) ?? "Not reported",
@@ -153,14 +153,48 @@ export default async function ReviewPage({
           </>
         }
         meta={
-          <>
-            {state && <Badge variant={state.variant}>{state.label}</Badge>}
-            <span className="sr-only">Review status:</span>
-            <StatusBadge value={review.status} />
+          pull ? (
+            <>
+              {state && <Badge variant={state.variant}>{state.label}</Badge>}
+              {pull.author && (
+                <span className="flex items-center gap-2 text-sm">
+                  <Avatar
+                    name={pull.author}
+                    image={pull.author_id ? accountAvatar(pull.author_id) : null}
+                  />
+                  {pull.author}
+                </span>
+              )}
+              <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                <span className="truncate rounded-sm bg-muted px-1.5 py-0.5">
+                  {pull.base_ref}
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground">
+                  ←
+                </span>
+                <span className="sr-only">from</span>
+                <span className="truncate rounded-sm bg-muted px-1.5 py-0.5">
+                  {pull.head_ref}
+                </span>
+              </span>
+              <span className="text-sm tabular-nums text-muted-foreground">
+                {pull.changed_files} {pull.changed_files === 1 ? "file" : "files"}{" "}
+                · {pull.commits} {pull.commits === 1 ? "commit" : "commits"}
+              </span>
+              <span className="font-mono text-xs tabular-nums">
+                <span className="text-success-foreground">
+                  +{pull.additions.toLocaleString("en")}
+                </span>{" "}
+                <span className="text-destructive-foreground">
+                  −{pull.deletions.toLocaleString("en")}
+                </span>
+              </span>
+            </>
+          ) : (
             <span className="font-mono text-xs text-muted-foreground">
               {review.repo_full_name}
             </span>
-          </>
+          )
         }
         actions={
           <>
@@ -190,44 +224,52 @@ export default async function ReviewPage({
         </Alert>
       )}
 
-      {pull && (
-        <section
-          aria-label="Pull request"
-          className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground"
-        >
-          {pull.author && (
-            <span className="flex items-center gap-2">
-              <Avatar
-                name={pull.author}
-                image={pull.author_id ? accountAvatar(pull.author_id) : null}
-              />
-              <span className="text-foreground">{pull.author}</span>
-            </span>
-          )}
-          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
-            <span className="truncate rounded-sm bg-muted px-1.5 py-0.5 text-foreground">
-              {pull.base_ref}
-            </span>
-            <span aria-hidden="true">←</span>
-            <span className="sr-only">from</span>
-            <span className="truncate rounded-sm bg-muted px-1.5 py-0.5 text-foreground">
-              {pull.head_ref}
-            </span>
+      <Card
+        render={<section aria-label="Review result" />}
+        className="flex-row flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5"
+      >
+        <span className="flex items-center gap-2">
+          <span className="sr-only">Review status:</span>
+          <StatusBadge value={review.status} />
+          <span className="font-semibold tabular-nums">
+            {findings.length} {findings.length === 1 ? "finding" : "findings"}
           </span>
-          <span className="tabular-nums">
-            {pull.changed_files} {pull.changed_files === 1 ? "file" : "files"} ·{" "}
-            {pull.commits} {pull.commits === 1 ? "commit" : "commits"}
-          </span>
-          <span className="font-mono text-xs tabular-nums">
-            <span className="text-success-foreground">
-              +{pull.additions.toLocaleString("en")}
-            </span>{" "}
-            <span className="text-destructive-foreground">
-              −{pull.deletions.toLocaleString("en")}
+        </span>
+        {counts.length > 0 && (
+          <>
+            <div
+              aria-hidden="true"
+              className="flex h-1.5 min-w-24 flex-1 gap-0.5 overflow-hidden rounded-full"
+            >
+              {counts.map(({ severity, count }) => (
+                <div
+                  key={severity}
+                  className={cn("h-full", severityColor[severity])}
+                  style={{ flexGrow: count }}
+                />
+              ))}
+            </div>
+            <ul
+              aria-label="Findings by severity"
+              className="flex flex-wrap gap-x-3 gap-y-1 text-sm"
+            >
+              {counts.map(({ severity, count }) => (
+                <li key={severity} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={cn("size-2 rounded-full", severityColor[severity])}
+                  />
+                  <span className="tabular-nums">{count}</span>
+                  <span>{severity}</span>
+                </li>
+              ))}
+            </ul>
+            <span className="text-sm tabular-nums text-muted-foreground">
+              {posted} posted on GitHub
             </span>
-          </span>
-        </section>
-      )}
+          </>
+        )}
+      </Card>
 
       {failure && (
         <Alert variant={review.status === "failed" ? "error" : "info"}>
@@ -253,208 +295,234 @@ export default async function ReviewPage({
         </Alert>
       )}
 
-      <Tabs defaultValue={findings.length > 0 ? "findings" : "summary"}>
-        <TabsList variant="underline" className="w-full max-w-full justify-start overflow-x-auto border-b">
-          <TabsTab value="summary" className="grow-0">
-            Summary
-          </TabsTab>
-          <TabsTab value="findings" className="grow-0">
-            Findings
-            <span className="tabular-nums text-muted-foreground">
-              {findings.length}
-            </span>
-          </TabsTab>
-          <TabsTab value="sast" className="grow-0">
-            Static analysis
-            <span className="tabular-nums text-muted-foreground">
-              {sast.results.length}
-            </span>
-          </TabsTab>
-          <TabsTab value="timeline" className="grow-0">
-            Timeline
-            <span className="tabular-nums text-muted-foreground">
-              {timeline.length}
-            </span>
-          </TabsTab>
-        </TabsList>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+        <Tabs
+          defaultValue={findings.length > 0 ? "findings" : "summary"}
+          className="min-w-0"
+        >
+          <TabsList variant="underline" className="w-full max-w-full justify-start overflow-x-auto border-b">
+            <TabsTab value="findings" className="grow-0">
+              Findings
+              <span className="tabular-nums text-muted-foreground">
+                {findings.length}
+              </span>
+            </TabsTab>
+            <TabsTab value="summary" className="grow-0">
+              Summary
+            </TabsTab>
+            <TabsTab value="sast" className="grow-0">
+              Static analysis
+              <span className="tabular-nums text-muted-foreground">
+                {sast.results.length}
+              </span>
+            </TabsTab>
+          </TabsList>
 
-        <TabsPanel value="summary" keepMounted className="space-y-6 pt-4">
-          <ReviewReport
-            text={summary || "No summary is available for this review."}
-            className="max-w-4xl"
-          />
-          {counts.length > 0 && (
-            <ul
-              aria-label="Findings by severity"
-              className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"
-            >
-              {counts.map(({ severity, count }) => (
-                <li key={severity} className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-2 rounded-full", severityColor[severity])}
-                  />
-                  <span className="tabular-nums text-foreground">{count}</span>
-                  <span className="capitalize">{severity}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Card
-            render={<dl />}
-            className="grid max-w-3xl grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 p-4 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] sm:p-5"
-          >
-            {details.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="truncate font-mono text-xs leading-5 tabular-nums">
-                  {value}
-                </dd>
-              </div>
-            ))}
-          </Card>
-        </TabsPanel>
+          <TabsPanel value="findings" keepMounted className="pt-4">
+            {findings.length === 0 ? (
+              <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
+                {review.status === "succeeded"
+                  ? "The agent found no problems in this pull request."
+                  : review.status === "queued" || review.status === "running"
+                    ? "This review is not finished. Reload the page to see new findings."
+                    : "This review has no findings. See the Summary tab for the reason."}
+              </p>
+            ) : (
+              <ReviewFindings findings={findings} files={files} />
+            )}
+          </TabsPanel>
 
-        <TabsPanel value="findings" keepMounted className="pt-4">
-          {findings.length === 0 ? (
-            <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-              {review.status === "succeeded"
-                ? "The agent found no problems in this pull request."
-                : review.status === "queued" || review.status === "running"
-                  ? "This review is not finished. Reload the page to see new findings."
-                  : "This review has no findings. See the Summary tab for the reason."}
+          <TabsPanel value="summary" keepMounted className="pt-4">
+            <ReviewReport
+              text={summary || "No summary is available for this review."}
+              className="max-w-4xl"
+            />
+          </TabsPanel>
+
+          <TabsPanel value="sast" keepMounted className="space-y-3 pt-4">
+            <p className="max-w-3xl text-sm text-muted-foreground">
+              {sast.status === null
+                ? "Static analysis did not run for this review."
+                : sast.status === "completed"
+                  ? "OpenGrep results on added lines. The agent received them as hints and reported only the ones it confirmed. Results can be false positives."
+                  : sast.status === "partial"
+                    ? "OpenGrep finished with errors, so some results can be missing. The agent received the results below as hints. Results can be false positives."
+                    : sast.status === "timed_out"
+                    ? "Static analysis timed out. The agent reviewed without it."
+                    : "Static analysis failed. The agent reviewed without it."}
             </p>
-          ) : (
-            <ReviewFindings findings={findings} files={files} />
-          )}
-        </TabsPanel>
-
-        <TabsPanel value="sast" keepMounted className="space-y-3 pt-4">
-          <p className="max-w-3xl text-sm text-muted-foreground">
-            {sast.status === null
-              ? "Static analysis did not run for this review."
-              : sast.status === "completed"
-                ? "OpenGrep results on added lines. The agent received them as hints and reported only the ones it confirmed. Results can be false positives."
-                : sast.status === "partial"
-                  ? "OpenGrep finished with errors, so some results can be missing. The agent received the results below as hints. Results can be false positives."
-                  : sast.status === "timed_out"
-                  ? "Static analysis timed out. The agent reviewed without it."
-                  : "Static analysis failed. The agent reviewed without it."}
-          </p>
-          {(sast.status === "completed" || sast.status === "partial") &&
-            sast.results.length === 0 && (
-            <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-              OpenGrep found nothing on the added lines.
-            </p>
-          )}
-          {sast.results.length > 0 && (
-            <Card
-              render={<ul />}
-              aria-label="Static analysis results"
-              className="max-w-3xl divide-y"
-            >
-              {sast.results.map((r) => (
-                <li key={`${r.rule_id}:${r.path}:${r.line}`} className="space-y-1 px-4 py-3 sm:px-5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        r.severity === "error"
-                          ? "error"
-                          : r.severity === "warning"
-                            ? "warning"
-                            : "secondary"
-                      }
-                      className="capitalize"
-                    >
-                      {r.severity}
-                    </Badge>
-                    <span className="break-all font-mono text-xs">
-                      {r.path}:{r.line}
-                      {r.end_line > r.line && `-${r.end_line}`}
-                    </span>
-                  </div>
-                  {/* Rule text and paths are rendered as plain text. */}
-                  <p className="text-sm break-words">{r.message}</p>
-                  <p className="break-all font-mono text-xs text-muted-foreground">
-                    {r.rule_id}
-                  </p>
-                </li>
-              ))}
-            </Card>
-          )}
-        </TabsPanel>
-
-        <TabsPanel value="timeline" keepMounted className="pt-4">
-          <ol aria-label="Reviews of this pull request" className="max-w-3xl">
-            {timeline.map((run, index) => {
-              const current = run.id === review.id;
-              return (
-                <li key={run.id} className="relative flex gap-3 pb-5 last:pb-0">
-                  {index < timeline.length - 1 && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-5 bottom-0 left-[5px] w-px bg-border"
-                    />
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-background",
-                      run.status === "succeeded" && "bg-success",
-                      run.status === "failed" && "bg-destructive",
-                      run.status === "running" && "bg-info",
-                      !["succeeded", "failed", "running"].includes(run.status) &&
-                        "bg-muted-foreground/50",
-                    )}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <StatusBadge value={run.status} />
-                      {current ? (
-                        <span className="font-mono text-xs">
-                          {run.head_sha.slice(0, 7)}
-                        </span>
-                      ) : (
-                        <Link
-                          href={`/reviews/${run.id}`}
-                          className="rounded-sm font-mono text-xs underline-offset-2 hover:underline"
-                        >
-                          {run.head_sha.slice(0, 7)}
-                          <span className="sr-only">, open this review</span>
-                        </Link>
-                      )}
-                      {current && <Badge variant="outline">This review</Badge>}
-                      <span className="text-xs text-muted-foreground">
-                        <TimeAgo value={run.created_at} />
+            {(sast.status === "completed" || sast.status === "partial") &&
+              sast.results.length === 0 && (
+              <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
+                OpenGrep found nothing on the added lines.
+              </p>
+            )}
+            {sast.results.length > 0 && (
+              <Card
+                render={<ul />}
+                aria-label="Static analysis results"
+                className="max-w-3xl divide-y"
+              >
+                {sast.results.map((r) => (
+                  <li key={`${r.rule_id}:${r.path}:${r.line}`} className="space-y-1 px-4 py-3 sm:px-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          r.severity === "error"
+                            ? "error"
+                            : r.severity === "warning"
+                              ? "warning"
+                              : "secondary"
+                        }
+                        className="capitalize"
+                      >
+                        {r.severity}
+                      </Badge>
+                      <span className="break-all font-mono text-xs">
+                        {r.path}:{r.line}
+                        {r.end_line > r.line && `-${r.end_line}`}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {run.finding_count}{" "}
-                      {run.finding_count === 1 ? "finding" : "findings"} ·{" "}
-                      {run.agent ?? "no agent yet"}
-                      {run.model && ` (${run.model})`}
-                      {formatDuration(run.created_at, run.finished_at) &&
-                        ` · ${formatDuration(run.created_at, run.finished_at)}`}
+                    {/* Rule text and paths are rendered as plain text. */}
+                    <p className="text-sm break-words">{r.message}</p>
+                    <p className="break-all font-mono text-xs text-muted-foreground">
+                      {r.rule_id}
                     </p>
-                    {explainReview(run) && (
-                      <p
-                        className={cn(
-                          "mt-1 text-xs",
-                          run.status === "failed"
-                            ? "text-destructive-foreground"
-                            : "text-muted-foreground",
-                        )}
-                      >
-                        {explainReview(run)?.title}
-                      </p>
+                  </li>
+                ))}
+              </Card>
+            )}
+          </TabsPanel>
+        </Tabs>
+
+        <aside
+          aria-label="Review details"
+          className="space-y-4 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-4rem)] lg:overflow-y-auto"
+        >
+          {groups.length > 1 && (
+            <Card render={<nav aria-labelledby="files-title" />} className="py-2">
+              <h2 id="files-title" className="px-4 py-1.5 text-xs font-semibold">
+                Files with findings
+              </h2>
+              <ol className="text-sm">
+                {groups.map(({ path, findings: list, worst }, index) => (
+                  <li key={path}>
+                    <a
+                      href={`#${fileAnchor(index)}`}
+                      title={path}
+                      className="flex items-center gap-2 rounded-sm px-4 py-1.5 hover:bg-accent"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn("size-2 shrink-0 rounded-full", severityColor[worst])}
+                      />
+                      <span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs">
+                        <bdi>{path}</bdi>
+                      </span>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {list.length}
+                        <span className="sr-only">
+                          {list.length === 1 ? " finding" : " findings"}, worst is {worst}
+                        </span>
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
+
+          <Card render={<section aria-labelledby="run-title" />} className="p-4">
+            <h2 id="run-title" className="text-xs font-semibold">
+              Run
+            </h2>
+            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+              {details.map(([label, value]) => (
+                <div key={label} className="contents">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="break-words text-right font-mono tabular-nums">
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+
+          <Card render={<section aria-labelledby="runs-title" />} className="p-4">
+            <h2 id="runs-title" className="text-xs font-semibold">
+              Runs on this pull request
+            </h2>
+            <ol className="mt-3">
+              {timeline.map((run, index) => {
+                const current = run.id === review.id;
+                return (
+                  <li key={run.id} className="relative flex gap-3 pb-5 last:pb-0">
+                    {index < timeline.length - 1 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-5 bottom-0 left-[5px] w-px bg-border"
+                      />
                     )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </TabsPanel>
-      </Tabs>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-card",
+                        run.status === "succeeded" && "bg-success",
+                        run.status === "failed" && "bg-destructive",
+                        run.status === "running" && "bg-info",
+                        !["succeeded", "failed", "running"].includes(run.status) &&
+                          "bg-muted-foreground/50",
+                      )}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <StatusBadge value={run.status} />
+                        {current ? (
+                          <span className="font-mono text-xs">
+                            {run.head_sha.slice(0, 7)}
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/reviews/${run.id}`}
+                            className="rounded-sm font-mono text-xs underline-offset-2 hover:underline"
+                          >
+                            {run.head_sha.slice(0, 7)}
+                            <span className="sr-only">, open this review</span>
+                          </Link>
+                        )}
+                        {current && <Badge variant="outline">This review</Badge>}
+                        <span className="text-xs text-muted-foreground">
+                          <TimeAgo value={run.created_at} />
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {run.finding_count}{" "}
+                        {run.finding_count === 1 ? "finding" : "findings"} ·{" "}
+                        {run.agent ?? "no agent yet"}
+                        {run.model && ` (${run.model})`}
+                        {formatDuration(run.created_at, run.finished_at) &&
+                          ` · ${formatDuration(run.created_at, run.finished_at)}`}
+                      </p>
+                      {explainReview(run) && (
+                        <p
+                          className={cn(
+                            "mt-1 text-xs",
+                            run.status === "failed"
+                              ? "text-destructive-foreground"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {explainReview(run)?.title}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
+        </aside>
+      </div>
     </>
   );
 }
