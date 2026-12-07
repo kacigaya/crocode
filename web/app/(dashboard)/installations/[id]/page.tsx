@@ -42,6 +42,17 @@ import {
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Installation" };
+const requestNotices: Record<string, string> = {
+  queued:
+    "Review requested. CroCode reviews the current head commit, also on drafts.",
+  active: "A review of the current head commit is already queued or running.",
+};
+const requestErrors: Record<string, string> = {
+  forbidden: "Only an account owner or organization admin can request reviews.",
+  conflict:
+    "CroCode cannot review this pull request now. Reviews may be off, the pull request may be closed, or a cancelled run may still be stopping. Try again in a minute.",
+  api: "Cannot reach the CroCode API or GitHub. Try again.",
+};
 const PAGE_SIZE = 20;
 
 export default async function InstallationPage({
@@ -49,10 +60,14 @@ export default async function InstallationPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ before?: string }>;
+  searchParams: Promise<{
+    before?: string;
+    requested?: string;
+    request_error?: string;
+  }>;
 }) {
   const { id } = await params;
-  const { before } = await searchParams;
+  const { before, requested, request_error } = await searchParams;
   if (
     !validInstallationId(id) ||
     (before !== undefined && !validCursor(before))
@@ -146,6 +161,17 @@ export default async function InstallationPage({
         ]}
       />
 
+      {request_error && requestErrors[request_error] && (
+        <Alert variant="error" role="alert">
+          <AlertDescription>{requestErrors[request_error]}</AlertDescription>
+        </Alert>
+      )}
+      {!request_error && requested && requestNotices[requested] && (
+        <Alert variant="success" role="status">
+          <AlertDescription>{requestNotices[requested]}</AlertDescription>
+        </Alert>
+      )}
+
       <Card className="overflow-hidden">
         <CardHeader className="border-b p-4 sm:p-5">
           <CardTitle render={<h2 />} className="text-sm">
@@ -183,7 +209,16 @@ export default async function InstallationPage({
           </Empty>
         ) : (
           <>
-            <OpenPullsTable pulls={pulls.pulls} webUrl={webUrl} />
+            <OpenPullsTable
+              pulls={pulls.pulls}
+              webUrl={webUrl}
+              installationId={installation.id}
+              canRequest={
+                installation.can_admin &&
+                installation.settings.enabled &&
+                !installation.suspended
+              }
+            />
             {pulls.truncated && (
               <CardFooter className="border-t px-4 py-3 sm:px-5 text-xs text-muted-foreground">
                 GitHub returned the {pulls.pulls.length} most recently updated

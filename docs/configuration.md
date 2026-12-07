@@ -338,7 +338,9 @@ You can ask CroCode to review the current head commit of an open pull request:
 
 1. Mention the bot in a pull request comment, for example `@my-crocode-app please review`.
    Use the app slug. `@my-crocode-app[bot]` also works.
-2. Or request the bot as a reviewer, if GitHub lets you pick it.
+2. Or click **Request review** next to the pull request in the dashboard's open pull requests list.
+   Only account owners and organization admins see this button.
+3. Or request the bot as a reviewer, if GitHub lets you pick it.
    CroCode acts when GitHub sends a review request for its bot account.
    GitHub may not list app bots in the reviewer picker. A mention does not depend on the picker.
 

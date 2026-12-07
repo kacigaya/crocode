@@ -1,14 +1,15 @@
 import { ExternalLink } from "lucide-react";
 import { notFound } from "next/navigation";
+import { AppAccessNotice } from "@/components/app-access-notice";
 import { Avatar } from "@/components/brand";
 import { PageHeader } from "@/components/page-header";
 import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { api, optionalApi } from "@/lib/api";
 import { accountAvatar } from "@/lib/avatar";
 import { validInstallationId } from "@/lib/format";
-import type { Installation } from "@/lib/types";
+import type { AppAccess, Installation } from "@/lib/types";
 
 export default async function InstallationLayout({
   children,
@@ -19,7 +20,10 @@ export default async function InstallationLayout({
 }) {
   const { id } = await params;
   if (!validInstallationId(id)) notFound();
-  const installation = await api<Installation>(`/api/v1/installations/${id}`);
+  const [installation, appAccess] = await Promise.all([
+    api<Installation>(`/api/v1/installations/${id}`),
+    optionalApi<AppAccess>(`/api/v1/installations/${id}/app-access`),
+  ]);
   const githubUrl =
     installation.account_type === "Organization"
       ? `https://github.com/organizations/${encodeURIComponent(installation.account_login)}/settings/installations/${installation.id}`
@@ -83,6 +87,9 @@ export default async function InstallationLayout({
           { href: `${base}/settings`, label: "Settings" },
         ]}
       />
+      {appAccess && (
+        <AppAccessNotice access={appAccess} installationUrl={githubUrl} />
+      )}
       {children}
     </>
   );

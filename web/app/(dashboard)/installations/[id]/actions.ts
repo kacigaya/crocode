@@ -56,3 +56,33 @@ export async function saveSettings(id: string, form: FormData): Promise<never> {
     throw error;
   }
 }
+
+export async function requestReview(
+  id: string,
+  repo: string,
+  number: number,
+): Promise<never> {
+  if (
+    !validInstallationId(id) ||
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    notFound();
+  const target = `/installations/${id}`;
+  let status: string;
+  try {
+    ({ status } = await api<{ status: string }>(
+      `/api/v1/installations/${id}/review-requests`,
+      { method: "POST", body: { repo, number } },
+    ));
+  } catch (error) {
+    if (error instanceof ApiError)
+      redirect(
+        `${target}?request_error=${error.status === 403 ? "forbidden" : error.status === 409 ? "conflict" : "api"}`,
+      );
+    throw error;
+  }
+  revalidatePath(target);
+  redirect(`${target}?requested=${status === "active" ? "active" : "queued"}`);
+}

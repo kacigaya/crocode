@@ -113,6 +113,8 @@ Apps created earlier need these changes.
    The slug is the last part of the app's settings URL.
    Apps from the setup page already store it in `github-app.json`.
 
+The dashboard installation page shows a notice with links to both pages while access is missing.
+
 See [request a review](configuration.md#request-a-review).
 
 ## Enable the vulnerability panel on an existing App

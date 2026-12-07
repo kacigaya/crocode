@@ -253,6 +253,47 @@ The API uses GitHub search, last updated first, with at most 100 results.
 `truncated` is true when GitHub has more. `review` is the newest CroCode review
 of the pull request, or `null`. A GitHub failure returns `502`.
 
+### `POST /api/v1/installations/{id}/review-requests`
+
+Requests a review of the current head commit of an open pull request.
+Requires `can_admin`. This works like a bot mention: it runs on drafts, and a
+commit with a finished review is reviewed again.
+
+```json
+{ "repo": "acme/api", "number": 42 }
+```
+
+The API checks with the user token that the repository belongs to the
+installation, then reads the pull request from GitHub.
+
+```json
+{ "status": "queued" }
+```
+
+`status` is `queued`, or `active` when a review of the head commit is already
+queued or running. The API returns `403` without admin access, `404` for a
+repository outside the installation, `409` when reviews are off, the pull
+request is not open, or a cancelled run is still stopping, `422` for invalid
+input, and `502` when GitHub fails.
+
+### `GET /api/v1/installations/{id}/app-access`
+
+Compares GitHub App access with what CroCode needs.
+The API calls GitHub with the App JWT and caches the result for 60 seconds.
+
+```json
+{
+  "app_missing": ["issues: read", "issue_comment events"],
+  "installation_missing": ["issues: read", "issue_comment events"],
+  "app_settings_url": "https://github.com/settings/apps/crocode-bot"
+}
+```
+
+`app_missing` lists what the App settings lack. `installation_missing` lists
+what this installation has not approved. Both are empty when access is
+complete. The dashboard shows a notice when `installation_missing` is not
+empty. A GitHub failure returns `502`.
+
 ### `GET /api/v1/reviews/{id}`
 
 One review with its findings.

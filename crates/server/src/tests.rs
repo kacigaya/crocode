@@ -22,6 +22,7 @@ fn state(pool: PgPool) -> AppState {
         settings: Arc::new(Settings::for_test()),
         auth: Arc::default(),
         pulls: Arc::default(),
+        app_access: Arc::default(),
         vulnerability_checks: Arc::default(),
         webhook_key: Arc::new(crate::digest::WebhookKey::derive(b"test-key")),
     }
@@ -1605,5 +1606,52 @@ async fn pr_comment_filters_run_before_any_github_call(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(deliveries, 0);
+    assert!(statuses(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn dashboard_review_request_checks_access_and_input(pool: PgPool) {
+    installation(&pool, 1).await;
+    installation(&pool, 2).await;
+    let state = state(pool.clone());
+    with_access(&state, "admin", &[(1, true), (2, true)]);
+    with_access(&state, "reader", &[(1, false)]);
+    let post = |token: &str, installation: i64, body: Value| {
+        let state = state.clone();
+        let token = token.to_owned();
+        async move {
+            router(state)
+                .oneshot(
+                    Request::post(format!(
+                        "/api/v1/installations/{installation}/review-requests"
+                    ))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    let good = json!({"repo": "acme/api", "number": 7});
+    assert_eq!(post("reader", 1, good.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(post("reader", 2, good.clone()).await, StatusCode::NOT_FOUND);
+    for bad in [
+        json!({"repo": "../x", "number": 7}),
+        json!({"repo": "acme/api", "number": 0}),
+    ] {
+        assert_eq!(
+            post("admin", 1, bad).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    db::set_installation_state(&pool, 2, true, false)
+        .await
+        .unwrap();
+    assert_eq!(post("admin", 2, good.clone()).await, StatusCode::CONFLICT);
+    assert_eq!(post("admin", 1, good).await, StatusCode::BAD_GATEWAY);
     assert!(statuses(&pool).await.is_empty());
 }

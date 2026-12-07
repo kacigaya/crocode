@@ -79,7 +79,7 @@ flowchart LR
 7. CroCode posts one `COMMENT` review. It never approves or blocks a pull request.
 
 A new push cancels the old review. A commit that already has a review is not reviewed again.
-To review a commit again, or to review a draft, mention the bot in a pull request comment. See [request a review](docs/configuration.md#request-a-review).
+To review a commit again, or to review a draft, mention the bot in a pull request comment or click **Request review** in the dashboard. See [request a review](docs/configuration.md#request-a-review).
 
 ## Dashboard
 

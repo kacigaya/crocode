@@ -102,6 +102,22 @@ pub struct Account {
     pub kind: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Grants {
+    #[serde(default)]
+    pub permissions: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AppInfo {
+    pub slug: String,
+    pub owner: Account,
+    #[serde(flatten)]
+    pub grants: Grants,
+}
+
 /// `owner/name` with GitHub's allowed characters. Blocks route injection.
 pub fn valid_repo_name(name: &str) -> bool {
     let mut parts = name.split('/');
@@ -204,6 +220,17 @@ impl GitHub {
             .await
             .context("create installation token")?;
         Ok(token.token)
+    }
+
+    pub async fn app_info(&self) -> Result<AppInfo> {
+        Ok(self.app.get("/app", None::<&()>).await?)
+    }
+
+    pub async fn installation_grants(&self, installation_id: i64) -> Result<Grants> {
+        Ok(self
+            .app
+            .get(format!("/app/installations/{installation_id}"), None::<&()>)
+            .await?)
     }
 
     fn token_client(&self, token: &str) -> Result<Octocrab> {
@@ -512,6 +539,34 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         commits: raw.commits,
         created_at: raw.created_at,
     })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RepoId {
+    pub id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BaseRef {
+    pub sha: String,
+    pub repo: RepoId,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullHead {
+    pub state: String,
+    pub title: String,
+    pub head: GitRef,
+    pub base: BaseRef,
+}
+
+pub async fn user_pull_head(client: &Octocrab, repo: &str, number: i64) -> Result<PullHead> {
+    if !valid_repo_name(repo) {
+        bail!("invalid repository name");
+    }
+    Ok(client
+        .get(format!("/repos/{repo}/pulls/{number}"), None::<&()>)
+        .await?)
 }
 
 /// True when the user is an active admin of the organization. Needs the
