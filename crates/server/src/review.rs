@@ -870,7 +870,7 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
         let text = text.trim_start_matches("- ");
         match parse_confidence(text) {
             Some((score, reason)) => body.push_str(&format!(
-                "{} **{score}/100 confidence** · agent estimate<br>\n{reason}\n\n",
+                "{} **{score}/100 confidence** · agent estimate\n{reason}\n\n",
                 confidence_bar(score)
             )),
             None => body.push_str(&format!("{text}\n\n")),
@@ -1343,7 +1343,7 @@ mod tests {
         )));
         let position = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}: {body}"));
         assert!(body.contains(&format!(
-            "{} **70/100 confidence** · agent estimate<br>\nRead callers.",
+            "{} **70/100 confidence** · agent estimate\nRead callers.",
             confidence_bar(70)
         )));
         assert!(body.contains(&format!(
