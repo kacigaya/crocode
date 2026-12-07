@@ -22,6 +22,7 @@ fn state(pool: PgPool) -> AppState {
         settings: Arc::new(Settings::for_test()),
         auth: Arc::default(),
         pulls: Arc::default(),
+        app_access: Arc::default(),
         vulnerability_checks: Arc::default(),
         webhook_key: Arc::new(crate::digest::WebhookKey::derive(b"test-key")),
     }

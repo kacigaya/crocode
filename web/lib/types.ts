@@ -31,6 +31,11 @@ export type Installation = {
   digest: Digest;
   can_admin: boolean;
 };
+export type AppAccess = {
+  app_missing: string[];
+  installation_missing: string[];
+  app_settings_url: string;
+};
 /** Opt-in weekly security digest. The API never returns the webhook URL. */
 export type Digest = {
   enabled: boolean;
