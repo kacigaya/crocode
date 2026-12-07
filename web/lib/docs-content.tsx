@@ -59,6 +59,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "review-behavior", title: "What to expect",
       content: <>
         <p>A new push cancels the previous review. CroCode does not queue the same repository, pull request, and head commit twice, including when the previous review was skipped.</p>
+        <p>To review a commit again, or to review a draft, mention the bot in a pull request comment. See <Link href="/docs/configuration/repository#request-review">request a review</Link>.</p>
         <p>The bot posts a <code>COMMENT</code> review. It never approves a pull request or requests changes. A person must check each suggestion before applying it.</p>
         <p>Before the agent runs, OpenGrep scans the changed files in an offline sandbox. The agent receives the results on added lines as hints and reports only the ones it confirms. The review page lists them in the <strong>Static analysis</strong> tab. The bundled opengrep-rules use LGPL-2.1 with the Commons Clause, which does not grant the right to sell a service built mainly on them. See the <a href="https://github.com/kacigaya/crocode/blob/main/docker/README.md#opengrep-rules-license">image notes</a>.</p>
         <p>Use the <Link href="/docs/api-reference">REST API</Link> to read installations and findings. Use <Link href="/docs/development">the development guide</Link> to build and test CroCode.</p>
@@ -139,7 +140,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
           <li>Set the OAuth callback to <code>https://YOUR_HOST/api/auth/callback/github</code>. Use your actual host.</li>
           <li>Enable the webhook at <code>https://YOUR_HOST/webhooks/github</code>. Keep SSL verification enabled.</li>
           <li>Generate a webhook secret with <code>openssl rand -hex 32</code>. Save it in GitHub and as <code>GITHUB_WEBHOOK_SECRET</code> in the backend environment.</li>
-          <li>Set the permissions below. Subscribe to <strong>Pull request</strong> events. GitHub sends installation events by default.</li>
+          <li>Set the permissions below. Subscribe to <strong>Pull request</strong> and <strong>Issue comment</strong> events. GitHub sends installation events by default.</li>
           <li>Create the app. Save its numeric App ID as <code>GITHUB_APP_ID</code>. Generate a private key.</li>
           <li>Install the app on selected repositories.</li>
         </ol>
@@ -150,6 +151,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       content: <Table headings={["Permission", "Access", "Purpose"]} rows={[
         ["Repository contents", "Read-only", "Read code and base-commit config."],
         ["Pull requests", "Read and write", "Read diffs and publish COMMENT reviews."],
+        ["Issues", "Read-only", "Receive pull request comment events for review requests."],
         ["Dependabot alerts", "Read-only", "Read open dependency alerts in the dashboard."],
         ["Repository metadata", "Read-only", "Identify repositories. GitHub includes this permission."],
         ["Organization members", "Read-only", "Check installation admin rights in the dashboard."],
@@ -161,6 +163,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         <p>The API and worker need the App ID, webhook secret, and private key. Put the PEM contents in <code>GITHUB_PRIVATE_KEY</code> with literal <code>{"\\n"}</code> between lines. You can instead mount a read-only PEM file in both services and set <code>GITHUB_PRIVATE_KEY_PATH</code>.</p>
         <p>The dashboard needs its own environment file. Copy <code>web/.env.example</code> to <code>web/.env</code> for Compose. Set its GitHub client ID, client secret, app slug, auth secret, and public URL. Compose supplies the API URL.</p>
         <p>For an existing App, add read-only Dependabot alerts access in Permissions &amp; events. Approve the change for each installation. Enable Dependabot alerts on the repositories. The signed-in user must also have access to security alerts. The Vulnerabilities tab shows open alerts, grouped by repository. It shows access failures separately from empty results. Use the filters to search CVE IDs, packages, repositories, severity, dependency scope, and patch availability on the current page. Security coverage shows alert access, the latest attempt, and the last successful read. Success history resets when the API restarts. It does not confirm that dependency scanning is enabled. Choose Fix priority queue to rank matching alerts by severity, then known EPSS probability, then patch availability. Unknown scores stay unknown. Ranks apply to the current repository page.</p>
+        <p>For an existing App, enable review requests: set Issues to read-only, subscribe to Issue comment events, and approve the change for each installation. If you configure the App through environment variables, set <code>GITHUB_APP_SLUG</code> for the API.</p>
         <p>Keep user token expiration enabled. The dashboard uses GitHub App user access tokens. It does not need the email permission.</p>
         <Note><p>Never pass the App private key, webhook secret, user tokens, or dashboard secrets to the agent sandbox.</p></Note>
       </>,
@@ -218,6 +221,17 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         <p>GitHub returns at most 3,000 files through its file endpoint. Keep <code>max_files</code> below that limit.</p>
       </>,
     },
+    {
+      id: "request-review", title: "Request a review",
+      content: <>
+        <ol>
+          <li>Mention the bot in a pull request comment, for example <code>@my-crocode-app please review</code>. Use the App slug. The <code>[bot]</code> suffix is optional.</li>
+          <li>Or request the bot as a reviewer, if GitHub lets you pick it. CroCode acts when GitHub sends a review request for its bot account. GitHub may not list App bots in the reviewer picker. A mention does not depend on the picker.</li>
+        </ol>
+        <p>Only repository owners, organization members, and collaborators can trigger a review by mention. CroCode ignores comments from bots, edited comments, and mentions in quoted lines.</p>
+        <p>A requested review covers the current head commit. It runs on drafts even when <code>review_drafts</code> is false. A repeat request for a reviewed commit posts a new review with only new findings.</p>
+      </>,
+    },
   ],
   "/docs/configuration/server": [
     {
@@ -240,6 +254,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         [<code key="key">GITHUB_PRIVATE_KEY</code>, "Required without a key path", "App PEM key. Literal \\n becomes a line break."],
         [<code key="path">GITHUB_PRIVATE_KEY_PATH</code>, "Unset", "PEM file path. Takes priority over the inline key. Unset it when unused."],
         [<code key="secret">GITHUB_WEBHOOK_SECRET</code>, "Required without setup", "Webhook HMAC secret of at least 16 bytes."],
+        [<code key="slug">GITHUB_APP_SLUG</code>, "Unset", "API only. App slug for review requests when GITHUB_APP_ID is set. Setup stores its own slug."],
         [<code key="agents">CROCODE_AGENTS</code>, "claude,codex,opencode", "Enabled agents. Compose and .env.example enable claude,opencode."],
         [<code key="default">CROCODE_DEFAULT_AGENT</code>, "First enabled agent", "Must appear in CROCODE_AGENTS."],
         [<code key="githubapi">GITHUB_API_URL</code>, "https://api.github.com", "GitHub API base URL."],
@@ -427,6 +442,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "credentials", title: "Credentials and checkout",
       content: <>
         <p>The API checks webhook HMAC SHA-256 before parsing or recording an event. The worker creates a token scoped to one repository. Git receives it through environment config, not a URL or command argument.</p>
+        <p>Only repository owners, organization members, and collaborators can request a review by mention. CroCode uses the comment text only to find the mention. The text never reaches the agent, the prompt, the logs, or the database. The App needs read-only Issues access to receive comments. The worker token still requests only Contents read and Pull requests write.</p>
         <p>The worker removes <code>.git</code> before starting the agent. It does not fetch submodules. Repository symlinks become plain text files. The sandbox receives no GitHub token, App key, Docker socket, or dashboard secret.</p>
         <p>The worker redacts known passed secrets of at least eight bytes before storage. This covers exact strings. It does not cover encoded, split, transformed, or unknown secrets.</p>
       </>,

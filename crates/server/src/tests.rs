@@ -1345,3 +1345,265 @@ async fn sast_results_are_stored_shown_and_reset_on_retry(pool: PgPool) {
     let (_, _, sast) = db::review_contents(&pool, id).await.unwrap();
     assert!(sast.status.is_none() && sast.results.is_empty());
 }
+
+async fn request_state(pool: &PgPool, sha: &str) -> (String, bool, Option<i64>) {
+    sqlx::query_as("SELECT status, requested, github_review_id FROM reviews WHERE head_sha = $1")
+        .bind(sha)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn request_sha(pool: &PgPool, sha: &str) -> db::ReviewRequest {
+    db::request_review(
+        pool,
+        &db::NewReview {
+            installation_id: 1,
+            repo_id: 10,
+            repo_full_name: "acme/api",
+            pr_number: 1,
+            pr_title: "Fix login",
+            head_sha: sha,
+            base_sha: "base",
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn requested_reviews_force_a_new_run_of_the_head(pool: PgPool) {
+    use db::ReviewRequest::{Active, Busy, Queued};
+    installation(&pool, 1).await;
+    assert_eq!(request_sha(&pool, "head1").await, Queued);
+    assert_eq!(
+        request_state(&pool, "head1").await,
+        ("queued".into(), true, None)
+    );
+    let job = db::claim_review(&pool, "worker", 1).await.unwrap().unwrap();
+    assert!(job.requested);
+    assert_eq!(request_sha(&pool, "head1").await, Active);
+
+    db::mark_published(&pool, job.id, 77, &[]).await.unwrap();
+    db::store_sast(&pool, job.id, "worker", "completed", &[])
+        .await
+        .unwrap();
+    db::finish_review(
+        &pool,
+        job.id,
+        "worker",
+        &db::Finish {
+            status: "succeeded",
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        request_state(&pool, "head1").await,
+        ("succeeded".into(), true, Some(77))
+    );
+    assert_eq!(request_sha(&pool, "head1").await, Queued);
+    assert_eq!(
+        request_state(&pool, "head1").await,
+        ("queued".into(), true, None)
+    );
+    let (row, _) = db::review(&pool, job.id).await.unwrap().unwrap();
+    assert_eq!((row.attempts, row.finished_at), (0, None));
+    let (_, _, sast) = db::review_contents(&pool, job.id).await.unwrap();
+    assert!(sast.status.is_none());
+
+    db::claim_review(&pool, "worker", 1).await.unwrap().unwrap();
+    assert!(db::cancel_review(&pool, job.id).await.unwrap());
+    assert_eq!(request_sha(&pool, "head1").await, Busy);
+    assert_eq!(
+        request_state(&pool, "head1").await,
+        ("cancelled".into(), true, None)
+    );
+
+    enqueue_sha(&pool, "head2").await;
+    assert_eq!(
+        request_state(&pool, "head2").await,
+        ("queued".into(), false, None)
+    );
+    assert_eq!(request_sha(&pool, "head2").await, Active);
+    assert_eq!(
+        request_state(&pool, "head2").await,
+        ("queued".into(), true, None)
+    );
+    assert_eq!(request_sha(&pool, "head3").await, Queued);
+    assert_eq!(request_state(&pool, "head2").await.0, "cancelled");
+    let job = db::claim_review(&pool, "other", 2).await.unwrap().unwrap();
+    assert_eq!((job.head_sha.as_str(), job.requested), ("head3", true));
+}
+
+fn reviewer_request(sha: &str, reviewer: Option<&str>) -> Value {
+    let mut payload = pull_request("review_requested", sha);
+    if let Some(login) = reviewer {
+        payload["requested_reviewer"] = json!({"login": login, "type": "Bot"});
+    }
+    payload
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn reviewer_request_for_the_bot_forces_a_review(pool: PgPool) {
+    let state = state(pool.clone());
+    let send = |delivery: &'static str, payload: Value| {
+        let state = state.clone();
+        async move { webhook(&state, "pull_request", delivery, payload, true).await }
+    };
+    let accepted = |message: &str| (StatusCode::ACCEPTED, message.to_owned());
+    assert_eq!(
+        send("other", reviewer_request("head1", Some("octocat"))).await,
+        accepted("ignored: other reviewer")
+    );
+    assert_eq!(
+        send("team", reviewer_request("head1", None)).await,
+        accepted("ignored: other reviewer")
+    );
+    assert!(statuses(&pool).await.is_empty());
+    assert_eq!(
+        send("bot1", reviewer_request("head1", Some("CroCode-Bot[bot]"))).await,
+        accepted("review queued")
+    );
+    assert_eq!(statuses(&pool).await, [("head1".into(), "queued".into())]);
+    assert_eq!(
+        send("bot2", reviewer_request("head1", Some("crocode-bot[bot]"))).await,
+        accepted("review already active")
+    );
+    sqlx::query("UPDATE reviews SET status = 'succeeded', github_review_id = 5")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        send("bot3", reviewer_request("head1", Some("crocode-bot[bot]"))).await,
+        accepted("review queued")
+    );
+    assert_eq!(
+        request_state(&pool, "head1").await,
+        ("queued".into(), true, None)
+    );
+
+    let mut no_slug = state.clone();
+    no_slug.settings = Arc::new(Settings {
+        github_app_slug: None,
+        ..Settings::for_test()
+    });
+    assert_eq!(
+        webhook(
+            &no_slug,
+            "pull_request",
+            "no-slug",
+            reviewer_request("head2", Some("crocode-bot[bot]")),
+            true
+        )
+        .await,
+        accepted("ignored: no app slug")
+    );
+    assert_eq!(statuses(&pool).await.len(), 1);
+}
+
+fn pr_comment() -> Value {
+    json!({
+        "action": "created",
+        "installation": {"id": 1},
+        "repository": {
+            "id": 10, "full_name": "acme/api",
+            "owner": {"id": 100, "login": "acme", "type": "Organization"}
+        },
+        "issue": {"number": 7, "state": "open", "pull_request": {"url": "x"}},
+        "comment": {
+            "body": "Please review @crocode-bot",
+            "user": {"login": "alice", "type": "User"},
+            "author_association": "MEMBER"
+        }
+    })
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn pr_comment_filters_run_before_any_github_call(pool: PgPool) {
+    let state = state(pool.clone());
+    let cases = [
+        (
+            "issue",
+            "/issue/pull_request",
+            Value::Null,
+            "ignored: not a pull request",
+        ),
+        (
+            "closed",
+            "/issue/state",
+            json!("closed"),
+            "ignored: pull request closed",
+        ),
+        (
+            "bot",
+            "/comment/user/type",
+            json!("Bot"),
+            "ignored: bot comment",
+        ),
+        (
+            "contributor",
+            "/comment/author_association",
+            json!("CONTRIBUTOR"),
+            "ignored: not a collaborator",
+        ),
+        (
+            "none",
+            "/comment/author_association",
+            json!("NONE"),
+            "ignored: not a collaborator",
+        ),
+        (
+            "quoted",
+            "/comment/body",
+            json!("> @crocode-bot\nlooks good"),
+            "ignored: no mention",
+        ),
+        (
+            "other-bot",
+            "/comment/body",
+            json!("@crocode-bot2"),
+            "ignored: no mention",
+        ),
+        ("edited", "/action", json!("edited"), "ignored action"),
+    ];
+    for (delivery, field, value, message) in cases {
+        let mut payload = pr_comment();
+        *payload.pointer_mut(field).unwrap() = value;
+        assert_eq!(
+            webhook(&state, "issue_comment", delivery, payload, true).await,
+            (StatusCode::ACCEPTED, message.into()),
+            "{delivery}"
+        );
+    }
+    let mut no_slug = state.clone();
+    no_slug.settings = Arc::new(Settings {
+        github_app_slug: None,
+        ..Settings::for_test()
+    });
+    assert_eq!(
+        webhook(&no_slug, "issue_comment", "no-slug", pr_comment(), true).await,
+        (StatusCode::ACCEPTED, "ignored: no app slug".into())
+    );
+    assert!(statuses(&pool).await.is_empty());
+
+    assert_eq!(
+        webhook(&state, "issue_comment", "fetch", pr_comment(), true).await,
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "could not process event".into()
+        ),
+        "a valid mention fetches the pull, and the test client has no GitHub"
+    );
+    let deliveries: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM webhook_deliveries WHERE id = 'fetch'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(deliveries, 0);
+    assert!(statuses(&pool).await.is_empty());
+}

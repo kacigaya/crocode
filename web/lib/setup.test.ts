@@ -51,10 +51,12 @@ describe("manifest", () => {
     expect(manifest.default_permissions).toEqual({
       contents: "read",
       pull_requests: "write",
+      issues: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",
     });
+    expect(manifest.default_events).toEqual(["pull_request", "issue_comment"]);
   });
   test("targets the personal or organization form", () => {
     expect(manifestTarget("https://github.com", "", "s")).toBe(
