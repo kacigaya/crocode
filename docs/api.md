@@ -253,6 +253,29 @@ The API uses GitHub search, last updated first, with at most 100 results.
 `truncated` is true when GitHub has more. `review` is the newest CroCode review
 of the pull request, or `null`. A GitHub failure returns `502`.
 
+### `POST /api/v1/installations/{id}/review-requests`
+
+Requests a review of the current head commit of an open pull request.
+Requires `can_admin`. This works like a bot mention: it runs on drafts, and a
+commit with a finished review is reviewed again.
+
+```json
+{ "repo": "acme/api", "number": 42 }
+```
+
+The API checks with the user token that the repository belongs to the
+installation, then reads the pull request from GitHub.
+
+```json
+{ "status": "queued" }
+```
+
+`status` is `queued`, or `active` when a review of the head commit is already
+queued or running. The API returns `403` without admin access, `404` for a
+repository outside the installation, `409` when reviews are off, the pull
+request is not open, or a cancelled run is still stopping, `422` for invalid
+input, and `502` when GitHub fails.
+
 ### `GET /api/v1/installations/{id}/app-access`
 
 Compares GitHub App access with what CroCode needs.

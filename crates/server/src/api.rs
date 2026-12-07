@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/installations/{id}/reviews", get(list_reviews))
         .route("/installations/{id}/stats", get(installation_stats))
         .route("/installations/{id}/pulls", get(open_pulls))
+        .route("/installations/{id}/review-requests", post(request_review))
         .route("/installations/{id}/vulnerabilities", get(vulnerabilities))
         .route("/installations/{id}/app-access", get(app_access))
         .route("/reviews/{id}", get(get_review))
@@ -95,6 +96,11 @@ impl<K: Eq + std::hash::Hash, V: Clone> TtlCache<K, V> {
             .get(key)
             .filter(|(at, _)| at.elapsed() < CACHE_TTL)
             .map(|(_, value)| value.clone())
+    }
+
+    pub(crate) fn remove(&self, key: &K) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.remove(key);
     }
 
     pub(crate) fn put(&self, key: K, value: V) {
@@ -553,6 +559,93 @@ async fn open_pulls(
     };
     state.pulls.put(key, result.clone());
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct ReviewRequestBody {
+    repo: String,
+    number: i64,
+}
+
+#[derive(Serialize)]
+struct ReviewRequestResult {
+    status: &'static str,
+}
+
+async fn request_review(
+    State(state): State<AppState>,
+    access: Access,
+    token: UserToken,
+    Path(id): Path<i64>,
+    Json(body): Json<ReviewRequestBody>,
+) -> ApiResult<ReviewRequestResult> {
+    let (installation, can_admin) = load_installation(&state, &access, id).await?;
+    if !can_admin {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "admin access required",
+        ));
+    }
+    if !github::valid_repo_name(&body.repo) || body.number < 1 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid repository or pull request number",
+        ));
+    }
+    if installation.suspended || !installation.enabled {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "reviews are off for this installation",
+        ));
+    }
+    let client = state.github.user_client(&token.0).map_err(github_error)?;
+    let repos = github::user_installation_repos(&client, id)
+        .await
+        .map_err(github_error)?;
+    if !repos.contains(&body.repo) {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "repository not found"));
+    }
+    let pull = github::user_pull_head(&client, &body.repo, body.number)
+        .await
+        .map_err(github_error)?;
+    if pull.state != "open" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "the pull request is not open",
+        ));
+    }
+    let outcome = db::request_review(
+        &state.db,
+        &db::NewReview {
+            installation_id: id,
+            repo_id: pull.base.repo.id,
+            repo_full_name: &body.repo,
+            pr_number: body.number,
+            pr_title: &pull.title,
+            head_sha: &pull.head.sha,
+            base_sha: &pull.base.sha,
+        },
+    )
+    .await?;
+    let status = match outcome {
+        db::ReviewRequest::Queued => "queued",
+        db::ReviewRequest::Active => "active",
+        db::ReviewRequest::Busy => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "the previous run is still stopping; try again in a minute",
+            ));
+        }
+    };
+    state.pulls.remove(&(token.key(), id));
+    tracing::info!(
+        repo = %body.repo,
+        number = body.number,
+        user = %access.user.login,
+        status,
+        "review requested from the dashboard"
+    );
+    Ok(Json(ReviewRequestResult { status }))
 }
 
 const REQUIRED_PERMISSIONS: [(&str, &str); 4] = [

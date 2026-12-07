@@ -1,6 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { Avatar } from "@/components/brand";
+import { RequestReviewButton } from "@/components/request-review-button";
 import { StatusBadge } from "@/components/status-badge";
 import { TimeAgo } from "@/components/time-ago";
 import { Badge } from "@/components/ui/badge";
@@ -19,9 +20,13 @@ import type { OpenPull } from "@/lib/types";
 export function OpenPullsTable({
   pulls,
   webUrl,
+  installationId,
+  canRequest,
 }: {
   pulls: OpenPull[];
   webUrl: string;
+  installationId: number;
+  canRequest: boolean;
 }) {
   return (
     <Table aria-label="Open pull requests">
@@ -64,23 +69,32 @@ export function OpenPullsTable({
               </div>
             </TableCell>
             <TableCell className="py-3">
-              {pull.review ? (
-                <Link
-                  href={`/reviews/${pull.review.id}`}
-                  className="inline-flex items-center gap-2 rounded-sm hover:underline"
-                >
-                  <StatusBadge value={pull.review.status} />
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {pull.review.finding_count}{" "}
-                    {pull.review.finding_count === 1 ? "finding" : "findings"}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                {pull.review ? (
+                  <Link
+                    href={`/reviews/${pull.review.id}`}
+                    className="inline-flex items-center gap-2 rounded-sm hover:underline"
+                  >
+                    <StatusBadge value={pull.review.status} />
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {pull.review.finding_count}{" "}
+                      {pull.review.finding_count === 1 ? "finding" : "findings"}
+                    </span>
+                    <span className="sr-only">, open review</span>
+                  </Link>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    Not reviewed
                   </span>
-                  <span className="sr-only">, open review</span>
-                </Link>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  Not reviewed
-                </span>
-              )}
+                )}
+                {canRequest && (
+                  <RequestReviewButton
+                    installationId={installationId}
+                    repo={pull.repo_full_name}
+                    number={pull.number}
+                  />
+                )}
+              </div>
             </TableCell>
             <TableCell className="hidden py-3 pe-4 sm:pe-5 text-xs text-muted-foreground sm:table-cell">
               <TimeAgo value={pull.updated_at} />

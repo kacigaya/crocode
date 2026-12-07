@@ -541,6 +541,34 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
     })
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RepoId {
+    pub id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BaseRef {
+    pub sha: String,
+    pub repo: RepoId,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullHead {
+    pub state: String,
+    pub title: String,
+    pub head: GitRef,
+    pub base: BaseRef,
+}
+
+pub async fn user_pull_head(client: &Octocrab, repo: &str, number: i64) -> Result<PullHead> {
+    if !valid_repo_name(repo) {
+        bail!("invalid repository name");
+    }
+    Ok(client
+        .get(format!("/repos/{repo}/pulls/{number}"), None::<&()>)
+        .await?)
+}
+
 /// True when the user is an active admin of the organization. Needs the
 /// app's "Members: read" organization permission; on any error it says no.
 pub async fn is_org_admin(client: &Octocrab, org: &str) -> bool {

@@ -59,7 +59,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "review-behavior", title: "What to expect",
       content: <>
         <p>A new push cancels the previous review. CroCode does not queue the same repository, pull request, and head commit twice, including when the previous review was skipped.</p>
-        <p>To review a commit again, or to review a draft, mention the bot in a pull request comment. See <Link href="/docs/configuration/repository#request-review">request a review</Link>.</p>
+        <p>To review a commit again, or to review a draft, mention the bot in a pull request comment or click <strong>Request review</strong> in the dashboard. See <Link href="/docs/configuration/repository#request-review">request a review</Link>.</p>
         <p>The bot posts a <code>COMMENT</code> review. It never approves a pull request or requests changes. A person must check each suggestion before applying it.</p>
         <p>Before the agent runs, OpenGrep scans the changed files in an offline sandbox. The agent receives the results on added lines as hints and reports only the ones it confirms. The review page lists them in the <strong>Static analysis</strong> tab. The bundled opengrep-rules use LGPL-2.1 with the Commons Clause, which does not grant the right to sell a service built mainly on them. See the <a href="https://github.com/kacigaya/crocode/blob/main/docker/README.md#opengrep-rules-license">image notes</a>.</p>
         <p>Use the <Link href="/docs/api-reference">REST API</Link> to read installations and findings. Use <Link href="/docs/development">the development guide</Link> to build and test CroCode.</p>
@@ -226,6 +226,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       content: <>
         <ol>
           <li>Mention the bot in a pull request comment, for example <code>@my-crocode-app please review</code>. Use the App slug. The <code>[bot]</code> suffix is optional.</li>
+          <li>Or click <strong>Request review</strong> next to the pull request in the open pull requests list of the dashboard. Only account owners and organization admins see this button.</li>
           <li>Or request the bot as a reviewer, if GitHub lets you pick it. CroCode acts when GitHub sends a review request for its bot account. GitHub may not list App bots in the reviewer picker. A mention does not depend on the picker.</li>
         </ol>
         <p>Only repository owners, organization members, and collaborators can trigger a review by mention. CroCode ignores comments from bots, edited comments, and mentions in quoted lines.</p>
@@ -500,6 +501,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         ["GET", <code key="reviews">/api/v1/installations/{"{id}"}/reviews</code>, "Review history, newest first. Filter by repo and pr."],
         ["GET", <code key="stats">/api/v1/installations/{"{id}"}/stats</code>, "Review totals for the last 30 days."],
         ["GET", <code key="pulls">/api/v1/installations/{"{id}"}/pulls</code>, "Open pull requests with their newest review."],
+        ["POST", <code key="review-request">/api/v1/installations/{"{id}"}/review-requests</code>, "Request a review of a pull request head. Requires can_admin."],
         ["GET", <code key="app-access">/api/v1/installations/{"{id}"}/app-access</code>, "GitHub App permissions and events that are missing."],
         ["GET", <code key="review">/api/v1/reviews/{"{id}"}</code>, "One review with its summary and findings."],
         ["GET", <code key="review-pull">/api/v1/reviews/{"{id}"}/pull</code>, "Live pull request details from GitHub."],
