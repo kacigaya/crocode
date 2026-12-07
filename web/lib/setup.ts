@@ -74,11 +74,12 @@ export function buildManifest(origin: string, name: string) {
     default_permissions: {
       contents: "read",
       pull_requests: "write",
+      issues: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",
     },
-    default_events: ["pull_request"],
+    default_events: ["pull_request", "issue_comment"],
   };
 }
 

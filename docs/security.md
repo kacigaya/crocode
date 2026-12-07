@@ -74,6 +74,14 @@ Human review remains necessary before applying suggestions.
 
 The webhook handler checks HMAC SHA-256 before it parses or records an event.
 It uses a constant-time MAC check and records successful delivery IDs.
+
+A pull request comment that mentions the bot queues a review of the current head commit.
+Only comments from repository owners, organization members, and collaborators count.
+Comments from bots and edited comments are ignored.
+CroCode uses the comment text only to find the mention.
+The text never reaches the agent, the prompt, the logs, or the database.
+To receive these comments, the GitHub App needs read-only **Issues** access.
+The worker's repository token still requests only Contents read and Pull requests write.
 The dashboard API asks GitHub which installations a user can access.
 Its 60-second cache keeps token hashes, not raw user tokens.
 The API does not store user tokens in Postgres.

@@ -58,6 +58,7 @@ These steps follow the official [app registration guide](https://docs.github.com
    | --- | --- | --- |
    | Contents | Read-only | Read code and base-commit config. Fetch PR heads. |
    | Pull requests | Read and write | Read diffs. Create `COMMENT` reviews. |
+   | Issues | Read-only | Receive pull request comment events for review requests. |
    | Dependabot alerts | Read-only | Read open dependency alerts for the dashboard. |
    | Metadata | Read-only | Identify repositories. GitHub includes this permission. |
 
@@ -66,7 +67,7 @@ These steps follow the official [app registration guide](https://docs.github.com
    The worker's repository token does not request it.
    A failed admin check denies settings changes.
 
-9. Subscribe to **Pull request** events.
+9. Subscribe to **Pull request** and **Issue comment** events.
    CroCode also handles **Installation** and **Installation repositories** events.
    GitHub sends those installation events to apps by default.
    See the [event reference](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation).
@@ -98,6 +99,21 @@ These steps follow the official [app registration guide](https://docs.github.com
 A manual redelivery with the same delivery ID returns `200` with `duplicate delivery` after a successful delivery.
 A new delivery ID for the same PR head does not queue another review.
 An invalid signature returns `401` before the handler records a delivery.
+
+## Enable review requests on an existing App
+
+The setup page creates new apps with these settings.
+Apps created earlier need these changes.
+
+1. Open the GitHub App settings.
+2. Under **Permissions & events**, set repository **Issues** to **Read-only**.
+3. Subscribe to **Issue comment** events and save the change.
+4. Approve the new permission for each installation on GitHub.
+5. If you configure the app through environment variables, set `GITHUB_APP_SLUG` for the API to the app slug.
+   The slug is the last part of the app's settings URL.
+   Apps from the setup page already store it in `github-app.json`.
+
+See [request a review](configuration.md#request-a-review).
 
 ## Enable the vulnerability panel on an existing App
 

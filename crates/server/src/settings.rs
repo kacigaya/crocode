@@ -49,6 +49,7 @@ pub struct Settings {
     pub github_app_id: u64,
     pub github_private_key: Vec<u8>,
     pub github_webhook_secret: Vec<u8>,
+    pub github_app_slug: Option<String>,
     pub github_api_url: String,
     /// Git host used to fetch pull request heads.
     pub github_web_url: String,
@@ -80,6 +81,7 @@ impl std::fmt::Debug for Settings {
         f.debug_struct("Settings")
             .field("bind", &self.bind)
             .field("github_app_id", &self.github_app_id)
+            .field("github_app_slug", &self.github_app_slug)
             .field("github_api_url", &self.github_api_url)
             .field("agents", &self.agents)
             .field("default_agent", &self.default_agent)
@@ -101,6 +103,7 @@ impl Settings {
             github_app_id: 1,
             github_private_key: Vec::new(),
             github_webhook_secret: b"test-webhook-secret".to_vec(),
+            github_app_slug: Some("crocode-bot".into()),
             github_api_url: "http://127.0.0.1:1".into(),
             github_web_url: "http://127.0.0.1:1".into(),
             agents: vec![Agent::Claude, Agent::Codex, Agent::OpenCode],
@@ -124,10 +127,10 @@ impl Settings {
     }
 
     pub fn from_env() -> Result<Self> {
-        let (github_app_id, github_private_key, webhook_secret) = match stored_app_file() {
+        let (github_app_id, github_private_key, webhook_secret, slug) = match stored_app_file() {
             Some(path) => {
                 let app = read_stored_app(&path)?;
-                (app.id, app.pem.into_bytes(), app.webhook_secret)
+                (app.id, app.pem.into_bytes(), app.webhook_secret, app.slug)
             }
             None => (
                 required("GITHUB_APP_ID")?
@@ -142,6 +145,7 @@ impl Settings {
                         .into_bytes(),
                 },
                 required("GITHUB_WEBHOOK_SECRET")?,
+                optional("GITHUB_APP_SLUG"),
             ),
         };
         if webhook_secret.len() < 16 {
@@ -152,6 +156,7 @@ impl Settings {
         settings.github_app_id = github_app_id;
         settings.github_private_key = github_private_key;
         settings.github_webhook_secret = webhook_secret.into_bytes();
+        settings.github_app_slug = parse_slug(slug)?;
         Ok(settings)
     }
 
@@ -188,6 +193,7 @@ impl Settings {
             github_app_id: 0,
             github_private_key: Vec::new(),
             github_webhook_secret: Vec::new(),
+            github_app_slug: None,
             github_api_url: optional("GITHUB_API_URL")
                 .unwrap_or_else(|| "https://api.github.com".into()),
             github_web_url: optional("GITHUB_WEB_URL")
@@ -236,6 +242,17 @@ struct StoredApp {
     id: u64,
     pem: String,
     webhook_secret: String,
+    slug: Option<String>,
+}
+
+fn parse_slug(slug: Option<String>) -> Result<Option<String>> {
+    let Some(slug) = slug.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        bail!("GitHub App slug must contain only letters, digits, and hyphens");
+    }
+    Ok(Some(slug))
 }
 
 const STORED_APP_FILE: &str = "github-app.json";
@@ -334,6 +351,21 @@ mod tests {
     }
 
     #[test]
+    fn validates_app_slug() {
+        assert_eq!(parse_slug(None).unwrap(), None);
+        assert_eq!(parse_slug(Some(" ".into())).unwrap(), None);
+        assert_eq!(
+            parse_slug(Some(" CroCode-Bot-1 ".into()))
+                .unwrap()
+                .as_deref(),
+            Some("CroCode-Bot-1")
+        );
+        for bad in ["../x", "bot[bot]", "a b", "crocode_bot", "é"] {
+            assert!(parse_slug(Some(bad.into())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn reads_stored_app_and_ignores_extra_fields() {
         let dir = std::env::temp_dir().join(format!("crocode-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -347,6 +379,16 @@ mod tests {
         assert_eq!(app.id, 42);
         assert_eq!(app.pem, "key");
         assert_eq!(app.webhook_secret, "0123456789abcdef");
+        assert_eq!(app.slug, None);
+        std::fs::write(
+            &path,
+            r#"{"id":42,"pem":"key","webhook_secret":"0123456789abcdef","slug":"crocode-bot"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_stored_app(&path).unwrap().slug.as_deref(),
+            Some("crocode-bot")
+        );
         std::fs::write(&path, r#"{"id":"42"}"#).unwrap();
         assert!(read_stored_app(&path).is_err());
         std::fs::remove_dir_all(dir).unwrap();

@@ -95,7 +95,7 @@ pub async fn execute(
     if !config.enabled {
         return skip(format!("disabled in {CONFIG_PATH}"));
     }
-    if pull.draft == Some(true) && !config.review_drafts {
+    if pull.draft == Some(true) && !config.review_drafts && !job.requested {
         return skip("draft pull request");
     }
 

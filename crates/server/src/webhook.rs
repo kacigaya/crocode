@@ -76,11 +76,46 @@ struct PullRequest {
 }
 
 #[derive(Deserialize)]
+struct Login {
+    login: String,
+}
+
+#[derive(Deserialize)]
 struct PullRequestEvent {
     action: String,
     installation: Option<InstallationRef>,
     repository: Repository,
     pull_request: PullRequest,
+    requested_reviewer: Option<Login>,
+}
+
+#[derive(Deserialize)]
+struct Issue {
+    number: i64,
+    state: String,
+    pull_request: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct CommentUser {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Comment {
+    body: String,
+    user: CommentUser,
+    author_association: String,
+}
+
+#[derive(Deserialize)]
+struct IssueCommentEvent {
+    action: String,
+    installation: Option<InstallationRef>,
+    repository: Repository,
+    issue: Issue,
+    comment: Comment,
 }
 
 pub async fn handle(
@@ -118,6 +153,7 @@ pub async fn handle(
         "installation" => on_installation(&state, &body).await,
         "installation_repositories" => on_installation_repositories(&state, &body).await,
         "pull_request" => on_pull_request(&state, &body).await,
+        "issue_comment" => on_issue_comment(&state, &body).await,
         _ => Ok("ignored"),
     };
     match result {
@@ -194,8 +230,23 @@ async fn on_pull_request(state: &AppState, body: &[u8]) -> anyhow::Result<&'stat
         anyhow::bail!("bad repository name");
     }
     let pr = &e.pull_request;
+    let mut requested = false;
     match e.action.as_str() {
         "opened" | "reopened" | "synchronize" | "ready_for_review" => {}
+        "review_requested" => {
+            let Some(slug) = &state.settings.github_app_slug else {
+                return Ok("ignored: no app slug");
+            };
+            let bot = format!("{slug}[bot]");
+            if !e
+                .requested_reviewer
+                .as_ref()
+                .is_some_and(|r| r.login.eq_ignore_ascii_case(&bot))
+            {
+                return Ok("ignored: other reviewer");
+            }
+            requested = true;
+        }
         "closed" | "converted_to_draft" => {
             let reason = if e.action == "closed" {
                 "pull request closed"
@@ -207,34 +258,133 @@ async fn on_pull_request(state: &AppState, body: &[u8]) -> anyhow::Result<&'stat
         }
         _ => return Ok("ignored action"),
     }
-    // The repository owner is the installation account. This covers apps
-    // installed before CroCode saw the installation event.
-    let known = db::installation(&state.db, installation.id).await?;
-    if known.is_none() {
-        upsert(state, installation, Some(&e.repository.owner)).await?;
-    }
-    if known.as_ref().is_some_and(|i| i.suspended || !i.enabled) {
+    if !installation_enabled(state, installation, &e.repository).await? {
         return Ok("installation disabled");
     }
+    let review = db::NewReview {
+        installation_id: installation.id,
+        repo_id: e.repository.id,
+        repo_full_name: &e.repository.full_name,
+        pr_number: pr.number,
+        pr_title: &pr.title,
+        head_sha: &pr.head.sha,
+        base_sha: &pr.base.sha,
+    };
+    if requested {
+        return request(state, &review).await;
+    }
     // Drafts are queued too; the worker checks them against repository config.
-    let id = db::enqueue_review(
-        &state.db,
-        &db::NewReview {
-            installation_id: installation.id,
-            repo_id: e.repository.id,
-            repo_full_name: &e.repository.full_name,
-            pr_number: pr.number,
-            pr_title: &pr.title,
-            head_sha: &pr.head.sha,
-            base_sha: &pr.base.sha,
-        },
-    )
-    .await?;
+    let id = db::enqueue_review(&state.db, &review).await?;
     Ok(if id.is_some() {
         "review queued"
     } else {
         "commit already reviewed"
     })
+}
+
+async fn on_issue_comment(state: &AppState, body: &[u8]) -> anyhow::Result<&'static str> {
+    let e: IssueCommentEvent = serde_json::from_slice(body)?;
+    if e.action != "created" {
+        return Ok("ignored action");
+    }
+    let Some(slug) = &state.settings.github_app_slug else {
+        return Ok("ignored: no app slug");
+    };
+    let Some(installation) = &e.installation else {
+        return Ok("no installation");
+    };
+    if !valid_repo_name(&e.repository.full_name) {
+        anyhow::bail!("bad repository name");
+    }
+    if e.issue.pull_request.is_none() {
+        return Ok("ignored: not a pull request");
+    }
+    if e.issue.state != "open" {
+        return Ok("ignored: pull request closed");
+    }
+    if e.comment.user.kind == "Bot" {
+        return Ok("ignored: bot comment");
+    }
+    if !matches!(
+        e.comment.author_association.as_str(),
+        "OWNER" | "MEMBER" | "COLLABORATOR"
+    ) {
+        return Ok("ignored: not a collaborator");
+    }
+    if !mentions(&e.comment.body, slug) {
+        return Ok("ignored: no mention");
+    }
+    if !installation_enabled(state, installation, &e.repository).await? {
+        return Ok("installation disabled");
+    }
+    let pull = state
+        .github
+        .repo_client(installation.id, e.repository.id, &e.repository.full_name)
+        .await?
+        .pull(e.issue.number)
+        .await?;
+    if pull.state != "open" {
+        return Ok("ignored: pull request closed");
+    }
+    request(
+        state,
+        &db::NewReview {
+            installation_id: installation.id,
+            repo_id: e.repository.id,
+            repo_full_name: &e.repository.full_name,
+            pr_number: e.issue.number,
+            pr_title: &pull.title,
+            head_sha: &pull.head.sha,
+            base_sha: &pull.base.sha,
+        },
+    )
+    .await
+}
+
+async fn installation_enabled(
+    state: &AppState,
+    installation: &InstallationRef,
+    repository: &Repository,
+) -> anyhow::Result<bool> {
+    // The repository owner is the installation account. This covers apps
+    // installed before CroCode saw the installation event.
+    let known = db::installation(&state.db, installation.id).await?;
+    if known.is_none() {
+        upsert(state, installation, Some(&repository.owner)).await?;
+    }
+    Ok(!known.is_some_and(|i| i.suspended || !i.enabled))
+}
+
+async fn request(state: &AppState, review: &db::NewReview<'_>) -> anyhow::Result<&'static str> {
+    Ok(match db::request_review(&state.db, review).await? {
+        db::ReviewRequest::Queued => "review queued",
+        db::ReviewRequest::Active => "review already active",
+        db::ReviewRequest::Busy => "review busy",
+    })
+}
+
+fn mentions(body: &str, slug: &str) -> bool {
+    if slug.is_empty() {
+        return false;
+    }
+    let needle = format!("@{}", slug.to_ascii_lowercase());
+    body.lines()
+        .filter(|line| !line.trim_start().starts_with('>'))
+        .any(|line| {
+            let line = line.to_ascii_lowercase();
+            line.match_indices(&needle).any(|(at, _)| {
+                let rest = &line[at + needle.len()..];
+                let rest = rest.strip_prefix("[bot]").unwrap_or(rest);
+                line[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric())
+                    && rest
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_')
+            })
+        })
 }
 
 #[cfg(test)]
@@ -258,6 +408,35 @@ mod tests {
         assert!(!verify_signature(secret, body, None));
         assert!(!verify_signature(secret, body, Some("sha1=abc")));
         assert!(!verify_signature(secret, body, Some("sha256=zz")));
+    }
+
+    #[test]
+    fn mention_matching() {
+        let slug = "crocode-bot";
+        for body in [
+            "@crocode-bot",
+            "please review @CroCode-Bot.",
+            "@crocode-bot[bot] again",
+            "(@crocode-bot)",
+            "> quoted\n@crocode-bot",
+        ] {
+            assert!(mentions(body, slug), "{body}");
+        }
+        for body in [
+            "",
+            "crocode-bot",
+            "mail@crocode-bot",
+            "@crocode-bot2",
+            "@crocode-bot-x",
+            "@crocode-bot_x",
+            "@crocode-bot[bot]x",
+            "@crocode",
+            "> @crocode-bot",
+            "  >@crocode-bot",
+        ] {
+            assert!(!mentions(body, slug), "{body}");
+        }
+        assert!(!mentions("@ hello", ""));
     }
 
     // Matches the documented example in GitHub's "Validating webhook deliveries".

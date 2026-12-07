@@ -271,6 +271,7 @@ pub struct Job {
     pub attempts: i32,
     pub max_attempts: i32,
     pub github_review_id: Option<i64>,
+    pub requested: bool,
 }
 
 /// Claims the next due review. Skips installations that already run
@@ -293,7 +294,7 @@ pub async fn claim_review(
             FOR UPDATE SKIP LOCKED
             LIMIT 1)
          RETURNING id, installation_id, repo_id, repo_full_name, pr_number, head_sha,
-                   attempts, max_attempts, github_review_id",
+                   attempts, max_attempts, github_review_id, requested",
     )
     .bind(worker)
     .bind(max_per_installation)
@@ -484,6 +485,12 @@ pub async fn release_lock(db: &Db, id: Uuid, worker: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+const RESET_REVIEW: &str = "status = 'queued', attempts = 0, run_after = now(),
+    created_at = now(), started_at = NULL, finished_at = NULL, heartbeat_at = NULL,
+    locked_by = NULL, error = NULL, summary = NULL, agent = NULL, model = NULL,
+    agent_duration_ms = NULL, input_tokens = NULL, cached_input_tokens = NULL,
+    output_tokens = NULL, sast_status = NULL";
+
 /// Queues a failed or cancelled review again with fresh attempts. Only the
 /// newest review of a pull request qualifies, and only while no other review
 /// of it is active, so an old commit never replaces a newer one. A review
@@ -502,21 +509,18 @@ pub async fn requeue_review(db: &Db, id: Uuid) -> sqlx::Result<bool> {
         return Ok(false);
     };
     lock_pull(&mut tx, repo_id, pr_number.into()).await?;
-    let result = sqlx::query(
-        "UPDATE reviews r SET status = 'queued', attempts = 0, run_after = now(),
-                created_at = now(), started_at = NULL, finished_at = NULL, heartbeat_at = NULL,
-                locked_by = NULL, error = NULL, summary = NULL, agent = NULL, model = NULL,
-                agent_duration_ms = NULL, input_tokens = NULL, cached_input_tokens = NULL,
-                output_tokens = NULL, sast_status = NULL
+    let sql = format!(
+        "UPDATE reviews r SET {RESET_REVIEW}
          WHERE r.id = $1 AND r.status IN ('failed', 'cancelled') AND r.locked_by IS NULL
            AND NOT EXISTS (
                SELECT FROM reviews x
                WHERE x.repo_id = r.repo_id AND x.pr_number = r.pr_number AND x.id <> r.id
-                 AND (x.status IN ('queued', 'running') OR x.created_at > r.created_at))",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+                 AND (x.status IN ('queued', 'running') OR x.created_at > r.created_at))"
+    );
+    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     if result.rows_affected() == 1 {
         sqlx::query("DELETE FROM sast_results WHERE review_id = $1")
             .bind(id)
@@ -525,6 +529,84 @@ pub async fn requeue_review(db: &Db, id: Uuid) -> sqlx::Result<bool> {
     }
     tx.commit().await?;
     Ok(result.rows_affected() == 1)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviewRequest {
+    Queued,
+    Active,
+    Busy,
+}
+
+pub async fn request_review(db: &Db, r: &NewReview<'_>) -> sqlx::Result<ReviewRequest> {
+    let mut tx = db.begin().await?;
+    lock_pull(&mut tx, r.repo_id, r.pr_number).await?;
+    cancel_pr_reviews(
+        &mut *tx,
+        r.repo_id,
+        r.pr_number,
+        Some(r.head_sha),
+        "superseded",
+    )
+    .await?;
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO reviews (id, installation_id, repo_id, repo_full_name, pr_number, pr_title,
+                              head_sha, base_sha, requested)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
+         ON CONFLICT (repo_id, pr_number, head_sha) DO NOTHING
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(r.installation_id)
+    .bind(r.repo_id)
+    .bind(r.repo_full_name)
+    .bind(r.pr_number as i32)
+    .bind(r.pr_title)
+    .bind(r.head_sha)
+    .bind(r.base_sha)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let outcome = if inserted.is_some() {
+        ReviewRequest::Queued
+    } else {
+        let sql = format!(
+            "UPDATE reviews SET {RESET_REVIEW}, github_review_id = NULL, requested = TRUE
+             WHERE repo_id = $1 AND pr_number = $2 AND head_sha = $3 AND locked_by IS NULL
+               AND status IN ('succeeded', 'failed', 'cancelled', 'skipped')
+             RETURNING id"
+        );
+        let reset: Option<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(r.repo_id)
+            .bind(r.pr_number as i32)
+            .bind(r.head_sha)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(id) = reset {
+            sqlx::query("DELETE FROM sast_results WHERE review_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            ReviewRequest::Queued
+        } else {
+            let active = sqlx::query(
+                "UPDATE reviews SET requested = TRUE
+                 WHERE repo_id = $1 AND pr_number = $2 AND head_sha = $3
+                   AND status IN ('queued', 'running')",
+            )
+            .bind(r.repo_id)
+            .bind(r.pr_number as i32)
+            .bind(r.head_sha)
+            .execute(&mut *tx)
+            .await?;
+            if active.rows_affected() == 1 {
+                ReviewRequest::Active
+            } else {
+                ReviewRequest::Busy
+            }
+        }
+    };
+    tx.commit().await?;
+    Ok(outcome)
 }
 
 /// Replaces the static analysis status and results of a review. Returns

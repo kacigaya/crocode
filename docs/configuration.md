@@ -29,6 +29,7 @@ If you add a variable to the `api` service, add it to `docker-compose.yml` too.
 | `GITHUB_PRIVATE_KEY_PATH` | Unset | Path to a PEM file. Takes priority over the inline key. Unset it when you use the inline key. |
 | `GITHUB_PRIVATE_KEY` | Required with `GITHUB_APP_ID` and no key path | PEM private key. Literal `\n` becomes a line break. |
 | `GITHUB_WEBHOOK_SECRET` | Required with `GITHUB_APP_ID` | Webhook HMAC secret, at least 16 bytes. Use random ASCII text. |
+| `GITHUB_APP_SLUG` | Unset | API only. App slug for [review requests](#request-a-review). Letters, digits, and hyphens. Used only with `GITHUB_APP_ID`; the setup file stores its own slug. Unset turns review requests off. |
 | `GITHUB_API_URL` | `https://api.github.com` | GitHub REST API base URL. Use the API URL for your GitHub Enterprise host if needed. |
 | `GITHUB_WEB_URL` | `https://github.com` | Git host used to fetch repository PR heads. Trailing slashes are removed. |
 | `CROCODE_AGENTS` | `claude,codex,opencode` | Comma-separated enabled agents. |
@@ -330,6 +331,26 @@ An ignore pattern removes a file from review findings. It does not remove that f
 Removed files and files without GitHub patches are not reviewed. The report lists ignored and deleted files separately from missing usable patches. Ignored files alone do not force an incomplete-coverage verdict. Deleted source files remain a manual-review gap because their changes are not sent to the agent. Prompt inclusion does not prove that the agent inspected a file.
 GitHub's file endpoint returns at most 3,000 files.
 Keep `max_files` below that service limit.
+
+## Request a review
+
+You can ask CroCode to review the current head commit of an open pull request:
+
+1. Mention the bot in a pull request comment, for example `@my-crocode-app please review`.
+   Use the app slug. `@my-crocode-app[bot]` also works.
+2. Or request the bot as a reviewer, if GitHub lets you pick it.
+   CroCode acts when GitHub sends a review request for its bot account.
+   GitHub may not list app bots in the reviewer picker. A mention does not depend on the picker.
+
+Only repository owners, organization members, and collaborators can trigger a review by mention.
+CroCode ignores comments from bots, edited comments, and mentions in quoted lines.
+The API needs the app slug. See `GITHUB_APP_SLUG` above.
+
+A requested review runs on draft pull requests even when `review_drafts` is `false`.
+Other repository settings still apply.
+A request for a commit that already has a finished review queues it again.
+CroCode then posts a new review with only the findings that it did not post before.
+A request while the review is queued or running changes nothing.
 
 ## Fixed worker behavior
 
