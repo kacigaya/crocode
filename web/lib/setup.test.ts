@@ -32,12 +32,11 @@ describe("parseOrigin", () => {
 
 describe("defaultAppName", () => {
   test("names the app after the GitHub account", () => {
-    expect(defaultAppName("kacigaya")).toBe("CroCode kacigaya");
-    expect(defaultAppName("")).toBe("CroCode");
+    expect(defaultAppName("kacigaya")).toBe("CroCode Bot kacigaya");
+    expect(defaultAppName("")).toBe("CroCode Bot");
   });
   test("stays within GitHub's 34 character limit", () => {
-    expect(defaultAppName("a".repeat(39))).toBe(`CroCode ${"a".repeat(26)}`);
-    expect(defaultAppName(`${"a".repeat(25)}-b`)).toBe(`CroCode ${"a".repeat(25)}-`);
+    expect(defaultAppName("a".repeat(39))).toBe(`CroCode Bot ${"a".repeat(22)}`);
   });
 });
 

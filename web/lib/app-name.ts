@@ -1,3 +1,3 @@
 export function defaultAppName(account: string) {
-  return `CroCode ${account}`.slice(0, 34).trimEnd();
+  return `CroCode Bot ${account}`.slice(0, 34).trimEnd();
 }
