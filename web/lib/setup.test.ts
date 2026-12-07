@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildManifest,
-  defaultAppName,
   manifestTarget,
   parseOrigin,
   signState,
   toStoredConfig,
   verifyState,
 } from "./setup";
+import { defaultAppName } from "./app-name";
 
 describe("parseOrigin", () => {
   test("accepts bare HTTP(S) origins", () => {
@@ -31,10 +31,12 @@ describe("parseOrigin", () => {
 });
 
 describe("defaultAppName", () => {
-  test("adds a random hex suffix within GitHub's name limit", () => {
-    const name = defaultAppName();
-    expect(name).toMatch(/^CroCode Bot [0-9a-f]{6}$/);
-    expect(name.length).toBeLessThanOrEqual(34);
+  test("names the app after the GitHub account", () => {
+    expect(defaultAppName("kacigaya")).toBe("CroCode Bot kacigaya");
+    expect(defaultAppName("")).toBe("CroCode Bot");
+  });
+  test("stays within GitHub's 34 character limit", () => {
+    expect(defaultAppName("a".repeat(39))).toBe(`CroCode Bot ${"a".repeat(22)}`);
   });
 });
 
