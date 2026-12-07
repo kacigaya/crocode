@@ -96,10 +96,8 @@ impl Confidence {
             Some(c) => {
                 let mut reason = sanitize_text(&c.reason);
                 truncate_chars(&mut reason, 600);
-                let filled = usize::from(c.score / 10);
-                let meter = format!("{}{}", "🟦".repeat(filled), "⬜".repeat(10 - filled));
                 format!(
-                    "**Confidence:** {}/100 (agent estimate). {}\n\n{meter}",
+                    "**Confidence:** {}/100 (agent estimate). {}",
                     c.score,
                     reason.trim()
                 )
@@ -144,6 +142,8 @@ pub struct Finding {
     pub inline: bool,
 }
 
+pub const NO_GAPS_REPORTED: &str = "No additional gaps reported.";
+
 pub struct ValidationOptions {
     pub min_severity: Severity,
     pub max_inline: usize,
@@ -180,7 +180,7 @@ pub fn validate(
         &mut summary,
         "Checks not run (agent report)",
         &review.checks_not_run,
-        "No additional gaps reported.",
+        NO_GAPS_REPORTED,
     );
     summary.push_str("\n\n#### Confidence\n\n- ");
     summary.push_str(&Confidence::text(review.confidence));
@@ -548,17 +548,17 @@ mod tests {
     }
 
     #[test]
-    fn confidence_meter_keeps_the_exact_score_and_ten_segments() {
-        for (score, filled) in [(0, 0), (84, 8), (100, 10)] {
+    fn confidence_keeps_the_exact_score_as_text() {
+        for score in [0, 84, 100] {
             let text = Confidence::text(Some(Confidence {
                 score,
                 reason: "Evidence checked.".into(),
             }));
-            assert!(text.contains(&format!("{score}/100 (agent estimate)")));
-            assert_eq!(text.matches('🟦').count(), filled);
-            assert_eq!(text.matches('⬜').count(), 10 - filled);
+            assert_eq!(
+                text,
+                format!("**Confidence:** {score}/100 (agent estimate). Evidence checked.")
+            );
         }
-        assert!(!Confidence::text(None).contains('🟦'));
     }
 
     #[test]
