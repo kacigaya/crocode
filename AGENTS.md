@@ -42,6 +42,8 @@
 - On 2026-11-15, deployed v0.8.0 to the API and worker using image `sha256:e289bdbb2001e9109972bdbe8e3efa88cf7d5205d644ac8ae3bb08a416d69ecd`. API health and in-container replay validation passed. Rebuilt the sandbox image and retained `crocode:0.8.0` and `crocode-sandbox:0.8.0` tags. No database migration or dashboard restart was needed.
 - Later on 2026-11-15, sandbox launches gained `--pull=never` (agent runs and the Codex credential reader), so a missing sandbox image fails at once and never pulls. Only the worker was rebuilt and recreated, as image `sha256:e76d9a2e16508f608d2e73f650fd81627befdf32fc614882cbff5ba5dfee499e`; the API still runs v0.8.0 `e289bdbb2001`. `crocode-sandbox:latest` was rebuilt with the label `vps-dashboard.retain=true` (`sha256:93d02afbde20`). `host-security-check` warns when the sandbox image is missing or unlabeled.
 
+- GitHub review comments load status, severity, and agent icons from `https://kacigaya.github.io/crocode/icons/`. The source is `web/public/icons/`; `build:docs` copies `web/public` into `web/site/public`, so never add files to `web/site/public` directly. See `ICONS.md`.
+
 ## Rules
 
 - Write prompts as direct task instructions. Never add role or persona framing such as "You are a senior code reviewer".

@@ -325,6 +325,7 @@ pub async fn execute(
         },
     );
     let summary = assessment_summary(&validated, &coverage, sast_status);
+    let verdict = assess(&validated, &coverage, sast_status);
     let seen = db::published_fingerprints(&state.db, job.repo_id, number, job.id).await?;
     // Findings that an earlier attempt of this review posted keep their rows.
     let own = db::review_published_fingerprints(&state.db, job.id).await?;
@@ -375,7 +376,15 @@ pub async fn execute(
         if !db::heartbeat(&state.db, job.id, worker).await? {
             return Err(ReviewError::Cancelled);
         }
-        let review_id = publish(&gh, number, &job.head_sha, agent, &summary, &new).await?;
+        let report = Report {
+            summary: &summary,
+            verdict,
+            repeated: repeated.len(),
+            agent,
+            repo: &gh.repo,
+            head_sha: &job.head_sha,
+        };
+        let review_id = publish(&gh, number, &report, &new).await?;
         let fingerprints: Vec<&str> = new.iter().map(|f| f.fingerprint.as_str()).collect();
         db::mark_published(&state.db, job.id, review_id, &fingerprints).await?;
     }
@@ -424,22 +433,88 @@ fn select_files(files: &[PullFile], ignored: impl Fn(&str) -> bool) -> (Vec<&Pul
     (included, coverage)
 }
 
+#[derive(Debug)]
+pub struct Verdict {
+    emoji: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    recommendation: &'static str,
+    gaps: Vec<String>,
+}
+
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -> Verdict {
+    let mut gaps = Vec::new();
+    let scan_gap = match sast_status {
+        "completed" => None,
+        "partial" => Some("OpenGrep scanned only part of the change"),
+        "failed" => Some("OpenGrep failed"),
+        "timed_out" => Some("OpenGrep timed out"),
+        "disabled" => Some("OpenGrep is disabled"),
+        _ => Some("OpenGrep status unknown"),
+    };
+    gaps.extend(scan_gap.map(String::from));
+    if coverage.unavailable > 0 {
+        gaps.push(format!(
+            "{} without a usable patch or path",
+            count(coverage.unavailable, "file")
+        ));
+    }
+    if coverage.removed > 0 {
+        gaps.push(format!(
+            "{} deleted and not reviewed",
+            count(coverage.removed, "file")
+        ));
+    }
+    if review.dropped > 0 {
+        gaps.push(format!(
+            "{} filtered out",
+            count(review.dropped, "agent finding")
+        ));
+    }
+    let (emoji, icon, label, recommendation) = match review.findings.first() {
+        Some(top) => (
+            "🟠",
+            top.severity.as_str(),
+            "Findings to resolve",
+            "Resolve the reported findings before merge.",
+        ),
+        None if !gaps.is_empty() => (
+            "🟡",
+            "medium",
+            "Manual review needed",
+            "Manual review needed. Review coverage is incomplete.",
+        ),
+        None => (
+            "🟢",
+            "passed",
+            "No blocking findings",
+            "No blocking findings in the reviewed scope.",
+        ),
+    };
+    Verdict {
+        emoji,
+        icon,
+        label,
+        recommendation,
+        gaps,
+    }
+}
+
 fn assessment_summary(
     review: &finding::Validated,
     coverage: &Coverage,
     sast_status: &str,
 ) -> String {
-    let gaps = review.dropped > 0
-        || coverage.unavailable > 0
-        || coverage.removed > 0
-        || sast_status != "completed";
-    let recommendation = if !review.findings.is_empty() {
-        "Resolve the reported findings before merge."
-    } else if gaps {
-        "Manual review needed. Review coverage is incomplete."
-    } else {
-        "No blocking findings in the reviewed scope."
-    };
+    let Verdict {
+        emoji,
+        label,
+        recommendation,
+        ..
+    } = assess(review, coverage, sast_status);
     let (scan_status, scan_detail) = match sast_status {
         "completed" => (
             "🟢 Completed",
@@ -463,13 +538,6 @@ fn assessment_summary(
     } else {
         "🟢 Eligible files included"
     };
-    let verdict = if !review.findings.is_empty() {
-        "🟠 Findings to resolve"
-    } else if gaps {
-        "🟡 Manual review needed"
-    } else {
-        "🟢 No blocking findings"
-    };
     format!(
         "{}\n\n#### Worker checks\n\n\
          | Check | Status | Result |\n\
@@ -481,7 +549,7 @@ fn assessment_summary(
          | Finding validation | Completed | {} findings retained; {} filtered out. |\n\
          | Test execution | ⚪ Not run | Repository code and tests were not run. The review sandbox prohibits execution. |\n\n\
          #### Merge recommendation\n\n\
-         > **{verdict}**\n\
+         > **{emoji} {label}**\n\
          >\n\
          > {recommendation}\n\n\
          You decide whether to merge. This review does not prove the PR is safe.",
@@ -544,9 +612,7 @@ fn fallback_for_limit(
 async fn publish(
     gh: &RepoClient,
     number: i64,
-    head_sha: &str,
-    agent: Agent,
-    summary: &str,
+    report: &Report<'_>,
     findings: &[Finding],
 ) -> anyhow::Result<i64> {
     let comments: Vec<NewComment> = findings
@@ -562,8 +628,8 @@ async fn publish(
         })
         .collect();
     let mut review = NewReview {
-        commit_id: head_sha.to_owned(),
-        body: review_body(summary, findings, agent, head_sha, false),
+        commit_id: report.head_sha.to_owned(),
+        body: review_body(report, findings, false),
         event: "COMMENT",
         comments,
     };
@@ -574,21 +640,61 @@ async fn publish(
         Err(err) if status_code(&err) == Some(422) && !review.comments.is_empty() => {
             warn!(error = %err, "inline comments rejected; posting summary only");
             review.comments.clear();
-            review.body = review_body(summary, findings, agent, head_sha, true);
+            review.body = review_body(report, findings, true);
             Ok(gh.create_review(number, &review).await?)
         }
         Err(err) => Err(err.into()),
     }
 }
 
-fn severity_label(s: Severity) -> &'static str {
-    match s {
-        Severity::Critical => "🔴 Critical",
-        Severity::High => "🟠 High",
-        Severity::Medium => "🟡 Medium",
-        Severity::Low => "🔵 Low",
-        Severity::Info => "⚪ Info",
+const ICON_BASE: &str = "https://kacigaya.github.io/crocode/icons";
+
+const SEVERITIES: [Severity; 5] = [
+    Severity::Critical,
+    Severity::High,
+    Severity::Medium,
+    Severity::Low,
+    Severity::Info,
+];
+
+const STATUS_ICONS: [(&str, &str); 8] = [
+    ("🟢 Completed", "passed"),
+    ("🟡 Partial", "partial"),
+    ("🔴 Failed", "failed"),
+    ("🟡 Timed out", "timeout"),
+    ("⚪ Not run", "skipped"),
+    ("⚪ Unknown", "info"),
+    ("🟡 Incomplete", "partial"),
+    ("🟢 Eligible files included", "passed"),
+];
+
+fn icon(name: &str) -> String {
+    format!(r#"<img src="{ICON_BASE}/{name}.svg" width="16" height="16" alt="">"#)
+}
+
+fn agent_logo(agent: Agent) -> String {
+    let logo = icon(agent.name());
+    if agent == Agent::Codex {
+        format!(
+            r#"<picture><source media="(prefers-color-scheme: dark)" srcset="{ICON_BASE}/codex-dark.svg">{logo}</picture>"#
+        )
+    } else {
+        logo
     }
+}
+
+fn severity_word(s: Severity) -> &'static str {
+    match s {
+        Severity::Critical => "Critical",
+        Severity::High => "High",
+        Severity::Medium => "Medium",
+        Severity::Low => "Low",
+        Severity::Info => "Info",
+    }
+}
+
+fn severity_label(s: Severity) -> String {
+    format!("{} {}", icon(s.as_str()), severity_word(s))
 }
 
 /// Fence that is longer than any backtick run in `text`.
@@ -615,96 +721,172 @@ pub fn comment_body(f: &Finding) -> String {
     body
 }
 
-fn github_summary(summary: &str) -> String {
-    let mut body = String::new();
-    let mut details_open = false;
-    for line in summary.lines() {
-        if line.starts_with("#### ") && details_open {
-            body.push_str("\n</details>\n\n");
-            details_open = false;
-        }
-        if line == "#### Checks performed (agent report)" {
-            body.push_str("<details>\n<summary>Checks performed (agent report)</summary>\n");
-            details_open = true;
-        } else {
-            body.push_str(line);
-        }
-        body.push('\n');
-    }
-    if details_open {
-        body.push_str("\n</details>\n");
-    }
-    body
+pub struct Report<'a> {
+    pub summary: &'a str,
+    pub verdict: Verdict,
+    pub repeated: usize,
+    pub agent: Agent,
+    pub repo: &'a str,
+    pub head_sha: &'a str,
 }
 
-pub fn review_body(
-    summary: &str,
-    findings: &[Finding],
-    agent: Agent,
-    head_sha: &str,
-    all_in_body: bool,
-) -> String {
-    let mut body = String::from("### CroCode review\n\n");
-    if !summary.trim().is_empty() {
-        body.push_str(&github_summary(summary.trim()));
-        body.push_str("\n\n");
+fn sections(summary: &str) -> Vec<(&str, String)> {
+    let mut out = vec![("", String::new())];
+    for line in summary.lines() {
+        if let Some(title) = line.strip_prefix("#### ") {
+            out.push((title, String::new()));
+        } else if let Some((_, text)) = out.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
     }
-    let mut counts = [0usize; 5];
-    for f in findings {
-        let index = match f.severity {
-            Severity::Critical => 0,
-            Severity::High => 1,
-            Severity::Medium => 2,
-            Severity::Low => 3,
-            Severity::Info => 4,
-        };
-        counts[index] += 1;
+    out.into_iter()
+        .map(|(title, text)| (title, text.trim().to_owned()))
+        .filter(|(_, text)| !text.is_empty())
+        .collect()
+}
+
+fn with_icons(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (label, name) in STATUS_ICONS {
+        if let Some((_, word)) = label.split_once(' ') {
+            text = text.replace(label, &format!("{} {word}", icon(name)));
+        }
     }
-    body.push_str(&format!(
-        "#### New findings\n\n**New findings:** {}\n\n",
-        findings.len()
-    ));
+    text
+}
+
+fn permalink(repo: &str, head_sha: &str, f: &Finding) -> String {
+    let mut path = String::new();
+    for byte in f.path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            path.push(char::from(byte));
+        } else {
+            path.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let lines = match f.start_line {
+        Some(start) => format!("L{start}-L{}", f.line),
+        None => format!("L{}", f.line),
+    };
+    format!("https://github.com/{repo}/blob/{head_sha}/{path}#{lines}")
+}
+
+fn verdict_line(report: &Report<'_>, findings: &[Finding]) -> String {
+    let Verdict {
+        icon: name,
+        label,
+        recommendation,
+        ..
+    } = &report.verdict;
+    let mut line = format!("> {} **{label}** · ", icon(name));
     if findings.is_empty() {
-        body.push_str("No new findings to post.\n");
+        line.push_str("No new findings");
     } else {
-        body.push_str(&format!(
-            "| 🔴 Critical | 🟠 High | 🟡 Medium | 🔵 Low | ⚪ Info |\n\
-             | ---: | ---: | ---: | ---: | ---: |\n\
-             | {} | {} | {} | {} | {} |\n",
-            counts[0], counts[1], counts[2], counts[3], counts[4]
+        let counts: Vec<String> = SEVERITIES
+            .iter()
+            .filter_map(|&s| {
+                let n = findings.iter().filter(|f| f.severity == s).count();
+                (n > 0).then(|| format!("{} {n} {}", icon(s.as_str()), severity_word(s)))
+            })
+            .collect();
+        line.push_str(&format!("{} new: {}", findings.len(), counts.join(", ")));
+    }
+    if report.repeated > 0 {
+        line.push_str(&format!(
+            " · {} still present",
+            count(report.repeated, "earlier finding")
         ));
     }
+    format!("{line}\n>\n> {recommendation}\n\n")
+}
+
+pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool) -> String {
+    const SHOWN: [&str; 5] = [
+        "",
+        "Summary",
+        "Confidence",
+        "Checks not run (agent report)",
+        "Merge recommendation",
+    ];
+    let sections = sections(report.summary);
+    let section = |title: &str| {
+        sections
+            .iter()
+            .find(|(t, _)| *t == title)
+            .map(|(_, text)| text.as_str())
+    };
+
+    let mut body = verdict_line(report, findings);
+    for title in ["", "Summary"] {
+        if let Some(text) = section(title) {
+            body.push_str(&format!("{text}\n\n"));
+        }
+    }
+    if let Some(text) = section("Confidence") {
+        body.push_str(&format!("{}\n\n", text.trim_start_matches("- ")));
+    }
+    if !report.verdict.gaps.is_empty() {
+        body.push_str(&format!(
+            "**Coverage gaps:** {}.\n\n",
+            report.verdict.gaps.join(" · ")
+        ));
+    }
+    if let Some(text) = section("Checks not run (agent report)")
+        .filter(|text| *text != format!("- {}", finding::NO_GAPS_REPORTED))
+    {
+        body.push_str(&format!("**Checks not run (agent report)**\n\n{text}\n\n"));
+    }
+
+    let details: String = sections
+        .iter()
+        .filter(|(title, _)| !SHOWN.contains(title))
+        .map(|(title, text)| format!("#### {title}\n\n{}\n\n", with_icons(text)))
+        .collect();
+    let short_sha: String = report.head_sha.chars().take(7).collect();
+    let mut tail = String::new();
+    if !details.is_empty() {
+        tail.push_str(&format!(
+            "<details>\n<summary>Review details</summary>\n\n{details}</details>\n\n"
+        ));
+    }
+    tail.push_str(&format!(
+        "<sub>{} Agent: {} · Commit {short_sha} · Code and tests were not run. \
+         This review does not prove the PR is safe.</sub>\n",
+        agent_logo(report.agent),
+        report.agent.name()
+    ));
 
     let listed: Vec<&Finding> = findings
         .iter()
         .filter(|f| all_in_body || !f.inline)
         .collect();
     if !listed.is_empty() {
-        body.push_str("\nNot posted as inline comments:\n\n");
+        body.push_str(&format!(
+            "<details>\n<summary>Findings not posted inline ({})</summary>\n\n",
+            listed.len()
+        ));
         for f in listed {
             let entry = format!(
-                "- **{}** `{}:{}` {}\n\n{}\n\n",
+                "**{} · {}** — {}\n\n{}\n\n{}\n\n",
                 severity_label(f.severity),
-                f.path.replace('`', "'"),
-                f.line,
+                f.category.as_str(),
                 f.title,
+                permalink(report.repo, report.head_sha, f),
                 f.body
             );
-            // Leave space for the omission notice and footer below GitHub's limit.
-            if body.len() + entry.len() > 60_000 {
+            // Leave space for the details, footer, and omission notice below GitHub's limit.
+            if body.len() + entry.len() + tail.len() > 60_000 {
                 body.push_str(
-                    "\nAdditional finding details omitted from this comment. See the dashboard.\n",
+                    "Additional finding details omitted from this comment. See the dashboard.\n\n",
                 );
                 break;
             }
             body.push_str(&entry);
         }
+        body.push_str("</details>\n\n");
     }
-    let short_sha: String = head_sha.chars().take(7).collect();
-    body.push_str(&format!(
-        "\n<sub>Agent: {} · Commit {short_sha}</sub>\n",
-        agent.name()
-    ));
+    body.push_str(&tail);
     body
 }
 
@@ -965,19 +1147,138 @@ mod tests {
     fn suggestion_fence_outlasts_content() {
         let body = comment_body(&finding(true, Some("let s = \"```\";")));
         assert!(body.contains("\n````suggestion\nlet s = \"```\";\n````"));
-        assert!(body.starts_with("**🟠 High · security** — SQL built from input"));
+        assert!(body.starts_with(&format!(
+            "**{} High · security** — SQL built from input",
+            icon("high")
+        )));
+    }
+
+    #[test]
+    fn github_body_replaces_every_status_emoji_with_an_icon() {
+        let emoji = ['🔴', '🟠', '🟡', '🔵', '⚪', '🟢', '🟦', '⬜'];
+        let findings = vec![finding(true, None)];
+        let reviews = [
+            finding::Validated::default(),
+            finding::Validated {
+                dropped: 1,
+                ..Default::default()
+            },
+            finding::Validated {
+                findings: findings.clone(),
+                ..Default::default()
+            },
+        ];
+        for review in &reviews {
+            for status in [
+                "completed",
+                "partial",
+                "failed",
+                "timed_out",
+                "disabled",
+                "other",
+            ] {
+                let partial = Coverage {
+                    unavailable: 1,
+                    ..full(2)
+                };
+                for coverage in [full(1), partial] {
+                    let summary = assessment_summary(review, &coverage, status);
+                    for agent in [Agent::Claude, Agent::Codex, Agent::OpenCode] {
+                        let verdict = assess(review, &coverage, status);
+                        let body = review_body(&report(&summary, verdict, agent), &findings, true);
+                        assert!(!body.contains(emoji), "{body}");
+                        assert!(!body.contains("### CroCode review"));
+                        assert!(body.contains(&format!("{ICON_BASE}/{}.svg", agent.name())));
+                    }
+                }
+            }
+        }
+    }
+
+    fn clean() -> Verdict {
+        assess(&finding::Validated::default(), &full(1), "completed")
+    }
+
+    fn report(summary: &str, verdict: Verdict, agent: Agent) -> Report<'_> {
+        Report {
+            summary,
+            verdict,
+            repeated: 0,
+            agent,
+            repo: "owner/repo",
+            head_sha: "abcdef123",
+        }
     }
 
     #[test]
     fn review_body_lists_non_inline_findings() {
         let findings = [finding(true, None), finding(false, None)];
-        let body = review_body("Adds a query.", &findings, Agent::Codex, "abcdef123", false);
-        assert!(body.contains("**New findings:** 2"));
-        assert!(body.contains("| 0 | 2 | 0 | 0 | 0 |"));
-        assert_eq!(body.matches("`src/a.rs:4`").count(), 1);
+        let body = review_body(
+            &report("Adds a query.", clean(), Agent::Codex),
+            &findings,
+            false,
+        );
+        assert!(body.contains(&format!("2 new: {} 2 High", icon("high"))));
+        assert!(body.contains("<summary>Findings not posted inline (1)</summary>"));
+        let link = "https://github.com/owner/repo/blob/abcdef123/src/a.rs#L4";
+        assert_eq!(body.matches(link).count(), 1);
         assert!(body.contains("Agent: codex · Commit abcdef1"));
-        let all = review_body("", &findings, Agent::Codex, "abc", true);
-        assert_eq!(all.matches("`src/a.rs:4`").count(), 2);
+        let all = review_body(&report("", clean(), Agent::Codex), &findings, true);
+        assert_eq!(all.matches(link).count(), 2);
+    }
+
+    #[test]
+    fn permalinks_encode_paths_and_ranges() {
+        let mut f = finding(false, None);
+        f.path = "src/a b#?%.rs".into();
+        f.start_line = Some(2);
+        assert_eq!(
+            permalink("o/r", "sha", &f),
+            "https://github.com/o/r/blob/sha/src/a%20b%23%3F%25.rs#L2-L4"
+        );
+    }
+
+    #[test]
+    fn github_layout_leads_with_the_verdict_and_keeps_limits_visible() {
+        let summary = "#### Summary\n\n- Review.\n\n#### Checks performed (agent report)\n\n- Read tests.\n\n#### Checks not run (agent report)\n\n- Unit tests.\n\n#### Confidence\n\n- **Confidence:** 70/100 (agent estimate). Read callers.\n\n#### Worker checks\n\n| Check | Status |\n| --- | --- |\n| OpenGrep | 🟡 Timed out |\n\n#### Merge recommendation\n\n> **🟡 Manual review needed**";
+        let review = finding::Validated::default();
+        let verdict = assess(&review, &full(1), "timed_out");
+        let body = review_body(
+            &Report {
+                repeated: 2,
+                ..report(summary, verdict, Agent::Claude)
+            },
+            &[],
+            false,
+        );
+        assert!(body.starts_with(&format!(
+            "> {} **Manual review needed** · No new findings · 2 earlier findings still present\n",
+            icon("medium")
+        )));
+        let position = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}: {body}"));
+        assert!(position("- Review.") < position("**Confidence:** 70/100"));
+        assert!(position("**Confidence:**") < position("**Coverage gaps:** OpenGrep timed out."));
+        assert!(position("**Coverage gaps:**") < position("- Unit tests."));
+        assert!(position("- Unit tests.") < position("<summary>Review details</summary>"));
+        assert!(position("<summary>Review details</summary>") < position("- Read tests."));
+        assert!(body.contains(&format!("| OpenGrep | {} Timed out |", icon("timeout"))));
+        assert!(!body.contains("Merge recommendation"));
+        assert!(!body.contains("- **Confidence:**"));
+        let clean_body = review_body(
+            &report(
+                &format!(
+                    "#### Checks not run (agent report)\n\n- {}",
+                    finding::NO_GAPS_REPORTED
+                ),
+                clean(),
+                Agent::Claude,
+            ),
+            &[],
+            false,
+        );
+        assert!(!clean_body.contains("Checks not run"));
+        assert!(!clean_body.contains("Coverage gaps"));
+        assert!(!clean_body.contains("<details>"));
     }
 
     fn full(total: usize) -> Coverage {
@@ -1081,11 +1382,12 @@ mod tests {
             ..Default::default()
         };
         let summary = assessment_summary(&review, &full(8), "completed");
-        let body = review_body(&summary, &[], Agent::Codex, "abcdef123", false);
-        assert!(body.contains("**New findings:** 0"));
+        let verdict = assess(&review, &full(8), "completed");
+        let body = review_body(&report(&summary, verdict, Agent::Codex), &[], false);
+        assert!(body.contains("**No blocking findings** · No new findings"));
         assert!(body.contains("80/100"));
         assert!(body.contains("No blocking findings in the reviewed scope."));
-        assert!(body.contains("You decide whether to merge."));
+        assert!(body.contains("does not prove the PR is safe"));
         assert!(body.contains("8/8 changed file patches included in the agent prompt"));
         assert!(body.contains("tests were not run"));
         assert!(
@@ -1136,14 +1438,20 @@ mod tests {
             ..Default::default()
         };
         let summary = assessment_summary(&review, &full(1), "completed");
+        let verdict = assess(&review, &full(1), "completed");
         // Previously published findings are not sent as new comments.
-        let body = review_body(&summary, &[], Agent::Claude, "abc", false);
+        let body = review_body(&report(&summary, verdict, Agent::Claude), &[], false);
+        assert!(body.contains(&format!("{} **Findings to resolve**", icon("high"))));
         assert!(body.contains("Resolve the reported findings before merge."));
         assert!(!body.contains("No blocking findings"));
         let mut non_inline = finding(false, None);
         non_inline.body =
             "Evidence.\n\n**Confidence:** 90/100 (agent estimate). Traced caller.".into();
-        let body = review_body("Summary", &[non_inline], Agent::Claude, "abc", false);
+        let body = review_body(
+            &report("Summary", clean(), Agent::Claude),
+            &[non_inline],
+            false,
+        );
         assert!(body.contains("90/100"));
         assert!(body.contains("Evidence."));
     }
@@ -1154,23 +1462,17 @@ mod tests {
             let mut large = finding(inline, None);
             large.body = "界".repeat(4_000);
             let findings = vec![large; finding::MAX_RAW_FINDINGS];
-            let body = review_body("Summary", &findings, Agent::Codex, "abc", inline);
+            let checks = format!(
+                "#### Checks performed (agent report)\n\n{}",
+                "- check\n".repeat(2_000)
+            );
+            let body = review_body(&report(&checks, clean(), Agent::Codex), &findings, inline);
             assert!(body.len() < 65_536);
             assert!(body.contains("Additional finding details omitted"));
-            assert!(body.contains("| 0 | 200 | 0 | 0 | 0 |"));
-            assert!(body.contains("Agent: codex"));
+            assert!(body.contains("200 new"));
+            assert!(body.trim_end().ends_with("</sub>"));
+            assert_eq!(body.matches("</details>").count(), 2);
         }
-    }
-
-    #[test]
-    fn github_check_details_close_before_visible_limits_and_verdict() {
-        let summary = "#### Summary\n\n- Review.\n\n#### Checks performed (agent report)\n\n- Read tests.\n\n#### Checks not run (agent report)\n\n- Unit tests.";
-        let body = github_summary(summary);
-        assert_eq!(body.matches("<details>").count(), 1);
-        assert_eq!(body.matches("</details>").count(), 1);
-        assert!(body.find("</details>").unwrap() < body.find("#### Checks not run").unwrap());
-        let final_section = github_summary("#### Checks performed (agent report)\n\n- Read tests.");
-        assert!(final_section.ends_with("</details>\n"));
     }
 
     #[test]
