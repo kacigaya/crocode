@@ -669,7 +669,53 @@ const STATUS_ICONS: [(&str, &str); 8] = [
 ];
 
 fn icon(name: &str) -> String {
-    format!(r#"<img src="{ICON_BASE}/{name}.svg" width="16" height="16" alt="">"#)
+    format!(r#"<img src="{ICON_BASE}/{name}.svg" width="16" height="16" align="absmiddle" alt="">"#)
+}
+
+fn confidence_bar(score: u8) -> String {
+    let step = (u16::from(score.min(100)) + 5) / 10 * 10;
+    format!(
+        r#"<img src="{ICON_BASE}/confidence-{step}.svg" width="60" height="16" align="absmiddle" alt="">"#
+    )
+}
+
+/// Splits `**Confidence:** N/100 (agent estimate). reason` into score and reason.
+fn parse_confidence(text: &str) -> Option<(u8, &str)> {
+    let (score, reason) = text
+        .strip_prefix("**Confidence:** ")?
+        .split_once("/100 (agent estimate). ")?;
+    Some((score.parse().ok().filter(|s| *s <= 100)?, reason))
+}
+
+fn finding_markdown(f: &Finding, link: Option<&str>) -> String {
+    let (text, confidence) = match f.body.rsplit_once("\n\n**Confidence:** ") {
+        Some((text, tail)) => (text, Some(format!("**Confidence:** {tail}"))),
+        None => (f.body.as_str(), None),
+    };
+    let parsed = confidence.as_deref().and_then(parse_confidence);
+    let mut out = format!(
+        "{} **{}** · {}",
+        icon(f.severity.as_str()),
+        severity_word(f.severity),
+        f.category.as_str()
+    );
+    if let Some((score, _)) = parsed {
+        out.push_str(&format!(
+            " · {} **{score}**/100 confidence",
+            confidence_bar(score)
+        ));
+    }
+    out.push_str(&format!("\n\n**{}**\n\n", f.title));
+    if let Some(link) = link {
+        out.push_str(&format!("{link}\n\n"));
+    }
+    out.push_str(text);
+    match (parsed, &confidence) {
+        (Some((score, reason)), _) => out.push_str(&format!("\n\n> **Why {score}/100:** {reason}")),
+        (None, Some(confidence)) => out.push_str(&format!("\n\n{confidence}")),
+        (None, None) => {}
+    }
+    out
 }
 
 fn agent_logo(agent: Agent) -> String {
@@ -693,10 +739,6 @@ fn severity_word(s: Severity) -> &'static str {
     }
 }
 
-fn severity_label(s: Severity) -> String {
-    format!("{} {}", icon(s.as_str()), severity_word(s))
-}
-
 /// Fence that is longer than any backtick run in `text`.
 fn fence(text: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
@@ -704,13 +746,7 @@ fn fence(text: &str) -> String {
 }
 
 pub fn comment_body(f: &Finding) -> String {
-    let mut body = format!(
-        "**{} · {}** — {}\n\n{}",
-        severity_label(f.severity),
-        f.category.as_str(),
-        f.title,
-        f.body
-    );
+    let mut body = finding_markdown(f, None);
     if let Some(suggestion) = &f.suggestion {
         let fence = fence(suggestion);
         body.push_str(&format!(
@@ -818,13 +854,27 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
     };
 
     let mut body = verdict_line(report, findings);
-    for title in ["", "Summary"] {
-        if let Some(text) = section(title) {
-            body.push_str(&format!("{text}\n\n"));
-        }
+    if let Some(text) = section("") {
+        body.push_str(&format!("{text}\n\n"));
+    }
+    if let Some(text) = section("Summary") {
+        let single = text.lines().count() == 1;
+        let text = if single {
+            text.trim_start_matches("- ")
+        } else {
+            text
+        };
+        body.push_str(&format!("{text}\n\n"));
     }
     if let Some(text) = section("Confidence") {
-        body.push_str(&format!("{}\n\n", text.trim_start_matches("- ")));
+        let text = text.trim_start_matches("- ");
+        match parse_confidence(text) {
+            Some((score, reason)) => body.push_str(&format!(
+                "{} **{score}/100 confidence** · agent estimate\n{reason}\n\n",
+                confidence_bar(score)
+            )),
+            None => body.push_str(&format!("{text}\n\n")),
+        }
     }
     if !report.verdict.gaps.is_empty() {
         body.push_str(&format!(
@@ -835,7 +885,11 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
     if let Some(text) = section("Checks not run (agent report)")
         .filter(|text| *text != format!("- {}", finding::NO_GAPS_REPORTED))
     {
-        body.push_str(&format!("**Checks not run (agent report)**\n\n{text}\n\n"));
+        let n = text.lines().filter(|line| line.starts_with("- ")).count();
+        body.push_str(&format!(
+            "{} **Checks not run ({n}, agent report)**\n\n{text}\n\n",
+            icon("skipped")
+        ));
     }
 
     let details: String = sections
@@ -867,14 +921,8 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
             listed.len()
         ));
         for f in listed {
-            let entry = format!(
-                "**{} · {}** — {}\n\n{}\n\n{}\n\n",
-                severity_label(f.severity),
-                f.category.as_str(),
-                f.title,
-                permalink(report.repo, report.head_sha, f),
-                f.body
-            );
+            let link = permalink(report.repo, report.head_sha, f);
+            let entry = format!("{}\n\n", finding_markdown(f, Some(&link)));
             // Leave space for the details, footer, and omission notice below GitHub's limit.
             if body.len() + entry.len() + tail.len() > 60_000 {
                 body.push_str(
@@ -1148,9 +1196,47 @@ mod tests {
         let body = comment_body(&finding(true, Some("let s = \"```\";")));
         assert!(body.contains("\n````suggestion\nlet s = \"```\";\n````"));
         assert!(body.starts_with(&format!(
-            "**{} High · security** — SQL built from input",
+            "{} **High** · security\n\n**SQL built from input**",
             icon("high")
         )));
+    }
+
+    #[test]
+    fn finding_comment_shows_a_confidence_bar_and_reason() {
+        let mut f = finding(true, None);
+        f.body = "Use bind parameters.\n\n**Confidence:** 45/100 (agent estimate). Traced caller."
+            .into();
+        let body = comment_body(&f);
+        assert!(body.contains(&format!(
+            "security · {} **45**/100 confidence\n\n**SQL built from input**",
+            confidence_bar(45)
+        )));
+        assert!(body.ends_with("Use bind parameters.\n\n> **Why 45/100:** Traced caller."));
+        assert!(!body.contains("**Confidence:**"));
+
+        f.body = "Use bind parameters.\n\n**Confidence:** Not reported.".into();
+        let body = comment_body(&f);
+        assert!(!body.contains("confidence-"));
+        assert!(body.ends_with("Use bind parameters.\n\n**Confidence:** Not reported."));
+    }
+
+    #[test]
+    fn confidence_bar_rounds_to_the_nearest_step() {
+        for (score, step) in [
+            (0, 0),
+            (4, 0),
+            (5, 10),
+            (45, 50),
+            (94, 90),
+            (95, 100),
+            (100, 100),
+        ] {
+            assert!(confidence_bar(score).contains(&format!("/confidence-{step}.svg")));
+        }
+        assert_eq!(
+            parse_confidence("**Confidence:** 101/100 (agent estimate). x"),
+            None
+        );
     }
 
     #[test]
@@ -1256,8 +1342,18 @@ mod tests {
             icon("medium")
         )));
         let position = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}: {body}"));
-        assert!(position("- Review.") < position("**Confidence:** 70/100"));
-        assert!(position("**Confidence:**") < position("**Coverage gaps:** OpenGrep timed out."));
+        assert!(body.contains(&format!(
+            "{} **70/100 confidence** · agent estimate\nRead callers.",
+            confidence_bar(70)
+        )));
+        assert!(body.contains(&format!(
+            "{} **Checks not run (1, agent report)**",
+            icon("skipped")
+        )));
+        assert!(position("\nReview.\n") < position("**70/100 confidence**"));
+        assert!(
+            position("**70/100 confidence**") < position("**Coverage gaps:** OpenGrep timed out.")
+        );
         assert!(position("**Coverage gaps:**") < position("- Unit tests."));
         assert!(position("- Unit tests.") < position("<summary>Review details</summary>"));
         assert!(position("<summary>Review details</summary>") < position("- Read tests."));
