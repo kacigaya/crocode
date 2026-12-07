@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/installations/{id}/stats", get(installation_stats))
         .route("/installations/{id}/pulls", get(open_pulls))
         .route("/installations/{id}/vulnerabilities", get(vulnerabilities))
+        .route("/installations/{id}/app-access", get(app_access))
         .route("/reviews/{id}", get(get_review))
         .route("/reviews/{id}/pull", get(review_pull))
         .route("/reviews/{id}/retry", post(retry_review))
@@ -112,6 +113,7 @@ pub type AuthCache = TtlCache<[u8; 32], Access>;
 /// Open pull requests by token hash and installation. GitHub search allows
 /// 30 requests per minute for each user.
 pub type PullCache = TtlCache<([u8; 32], i64), OpenPulls>;
+pub type AppAccessCache = TtlCache<i64, AppAccess>;
 
 /// The bearer token of the request, for calls to GitHub as the user.
 /// Handlers that take it must also take [`Access`], which checks the token.
@@ -553,6 +555,66 @@ async fn open_pulls(
     Ok(Json(result))
 }
 
+const REQUIRED_PERMISSIONS: [(&str, &str); 4] = [
+    ("contents", "read"),
+    ("metadata", "read"),
+    ("pull_requests", "write"),
+    ("issues", "read"),
+];
+const REQUIRED_EVENTS: [&str; 2] = ["pull_request", "issue_comment"];
+
+fn missing_grants(grants: &github::Grants) -> Vec<String> {
+    let rank = |level: &str| ["read", "write", "admin"].iter().position(|l| *l == level);
+    let permissions = REQUIRED_PERMISSIONS
+        .iter()
+        .filter(|(name, level)| grants.permissions.get(*name).and_then(|l| rank(l)) < rank(level))
+        .map(|(name, level)| format!("{name}: {level}"));
+    let events = REQUIRED_EVENTS
+        .iter()
+        .filter(|event| !grants.events.iter().any(|e| e == *event))
+        .map(|event| format!("{event} events"));
+    permissions.chain(events).collect()
+}
+
+#[derive(Clone, Serialize)]
+pub struct AppAccess {
+    app_missing: Vec<String>,
+    installation_missing: Vec<String>,
+    app_settings_url: String,
+}
+
+async fn app_access(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<i64>,
+) -> ApiResult<AppAccess> {
+    load_installation(&state, &access, id).await?;
+    if let Some(cached) = state.app_access.get(&id) {
+        return Ok(Json(cached));
+    }
+    let (app, installation) = tokio::try_join!(
+        state.github.app_info(),
+        state.github.installation_grants(id)
+    )
+    .map_err(github_error)?;
+    let web = &state.settings.github_web_url;
+    let app_settings_url = if app.owner.kind == "Organization" {
+        format!(
+            "{web}/organizations/{}/settings/apps/{}",
+            app.owner.login, app.slug
+        )
+    } else {
+        format!("{web}/settings/apps/{}", app.slug)
+    };
+    let result = AppAccess {
+        app_missing: missing_grants(&app.grants),
+        installation_missing: missing_grants(&installation),
+        app_settings_url,
+    };
+    state.app_access.put(id, result.clone());
+    Ok(Json(result))
+}
+
 /// Live pull request details from GitHub for a review page.
 async fn review_pull(
     State(state): State<AppState>,
@@ -698,4 +760,48 @@ async fn cancel_review(
     }
     tracing::info!(review = %id, user = %access.user.login, "review cancelled");
     updated_review(&state, id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_missing_grants() {
+        let grants = |permissions: &[(&str, &str)], events: &[&str]| github::Grants {
+            permissions: permissions
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            events: events.iter().map(|e| e.to_string()).collect(),
+        };
+        let full = grants(
+            &[
+                ("contents", "write"),
+                ("metadata", "read"),
+                ("pull_requests", "write"),
+                ("issues", "read"),
+                ("members", "read"),
+            ],
+            &["pull_request", "issue_comment", "push"],
+        );
+        assert!(missing_grants(&full).is_empty());
+        let old = grants(
+            &[
+                ("contents", "read"),
+                ("metadata", "read"),
+                ("pull_requests", "read"),
+            ],
+            &["pull_request"],
+        );
+        assert_eq!(
+            missing_grants(&old),
+            [
+                "pull_requests: write",
+                "issues: read",
+                "issue_comment events"
+            ]
+        );
+        assert_eq!(missing_grants(&github::Grants::default()).len(), 6);
+    }
 }
