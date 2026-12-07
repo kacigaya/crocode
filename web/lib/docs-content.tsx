@@ -113,7 +113,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         <CodeBlock label="Terminal" lang="bash" code="sudo docker compose logs web | grep setup" />
         <ol>
           <li>Open the setup link on your public address. Keep its token private.</li>
-          <li>Confirm the public address and app name. Select <strong>Create the GitHub App</strong>.</li>
+          <li>Confirm the public address. Enter your GitHub username, or an organization name with <strong>This is an organization</strong> on. The app name fills in as <code>CroCode &lt;account&gt;</code>; you can edit it. Select <strong>Create the GitHub App</strong>.</li>
           <li>Confirm the app creation on GitHub. CroCode saves the credentials.</li>
           <li>Follow the done page to install the app, upload the logo, and sign in.</li>
           <li>Open a small pull request in an installed repository. Check its review history in the dashboard.</li>

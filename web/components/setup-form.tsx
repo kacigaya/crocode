@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { prepareManifest, type SetupState } from "@/app/setup/actions";
 import { GitHubMark } from "@/components/github-mark";
+import { defaultAppName } from "@/lib/app-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 
 const fields = [
   {
@@ -24,6 +26,14 @@ const fields = [
     required: true,
   },
   {
+    name: "account",
+    label: "GitHub account",
+    description: "Your username, or the organization that will own the app.",
+    type: "text",
+    autoComplete: "username",
+    required: true,
+  },
+  {
     name: "name",
     label: "App name",
     description: "Must be unique on GitHub. You can rename the app later.",
@@ -31,21 +41,20 @@ const fields = [
     autoComplete: "off",
     required: true,
   },
-  {
-    name: "owner",
-    label: "Organization (optional)",
-    description: "Leave empty to create the app on your personal account.",
-    type: "text",
-    autoComplete: "off",
-    required: false,
-  },
 ] as const;
 
 export function SetupForm({
   defaults,
 }: {
-  defaults: { token: string; url: string; name: string; owner: string };
+  defaults: { token: string; url: string; account: string; name: string };
 }) {
+  const [values, setValues] = useState(defaults);
+  const [nameEdited, setNameEdited] = useState(Boolean(defaults.name));
+  const [organization, setOrganization] = useState(false);
+  const shown = {
+    ...values,
+    name: nameEdited ? values.name : defaultAppName(values.account.trim()),
+  };
   const [state, action, pending] = useActionState<SetupState, FormData>(
     prepareManifest,
     { status: "idle" },
@@ -64,7 +73,7 @@ export function SetupForm({
   return (
     <>
       <form ref={form} action={action} aria-busy={pending} className="mt-8 grid gap-5">
-        {fields.map((field) => (
+        {fields.map((field) => [
           <div key={field.name} className="grid gap-1.5">
             <label htmlFor={field.name} className="text-sm font-medium">
               {field.label}
@@ -75,7 +84,11 @@ export function SetupForm({
               type={field.type}
               autoComplete={field.autoComplete}
               required={field.required}
-              defaultValue={defaults[field.name]}
+              value={shown[field.name]}
+              onChange={(event) => {
+                setValues({ ...shown, [field.name]: event.target.value });
+                if (field.name === "name") setNameEdited(true);
+              }}
               aria-invalid={(state.status === "error" && state.field === field.name) || undefined}
               aria-describedby={`${field.name}-description${state.status === "error" && state.field === field.name ? " setup-error" : ""}`}
               spellCheck={false}
@@ -86,8 +99,23 @@ export function SetupForm({
             >
               {field.description}
             </p>
-          </div>
-        ))}
+          </div>,
+          field.name === "account" && (
+            <div key="organization" className="flex items-center justify-between gap-4">
+              <label id="organization-label" htmlFor="organization" className="text-sm font-medium">
+                This is an organization
+              </label>
+              <Switch
+                id="organization"
+                aria-labelledby="organization-label"
+                name="organization"
+                value="on"
+                checked={organization}
+                onCheckedChange={setOrganization}
+              />
+            </div>
+          ),
+        ])}
         <p id="setup-error" role="alert" className="min-h-5 text-sm text-destructive-foreground">
           {state.status === "error" ? state.message : null}
         </p>
