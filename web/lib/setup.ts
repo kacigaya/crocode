@@ -53,14 +53,6 @@ export function validOwner(value: string) {
   return /^[a-zA-Z0-9](?:-?[a-zA-Z0-9]){0,38}$/.test(value);
 }
 
-/**
- * GitHub App names are unique across GitHub, so each install gets a random
- * suffix, for example `CroCode Bot 3f9a1c`. The owner can still edit it.
- */
-export function defaultAppName() {
-  return `CroCode Bot ${randomBytes(3).toString("hex")}`;
-}
-
 export function buildManifest(origin: string, name: string) {
   return {
     name,
