@@ -54,6 +54,7 @@ describe("manifest", () => {
       contents: "write",
       pull_requests: "write",
       issues: "read",
+      checks: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",

@@ -3,8 +3,10 @@
 //! Each review gets its own installation token, scoped to one repository with
 //! `contents: read` and `pull_requests: write`. Tokens stay in the worker.
 //! Only the API's apply command mints a `contents: write` token.
+//! Check runs are read with a separate `checks: read` token.
 
 use anyhow::{Context, Result, bail};
+use crocode_core::prompt::CiCheck;
 use octocrab::Octocrab;
 use octocrab::models::AppId;
 use serde::{Deserialize, Serialize};
@@ -243,6 +245,49 @@ impl GitHub {
         })
     }
 
+    /// Reads the check runs of a commit with a token that can only read
+    /// checks. Fails when the App lacks the Checks permission, so the review
+    /// token never depends on it. Returns the first 100 runs.
+    pub async fn check_runs(
+        &self,
+        installation_id: i64,
+        repo_id: i64,
+        repo: &str,
+        sha: &str,
+    ) -> Result<Vec<CiCheck>> {
+        #[derive(Deserialize)]
+        struct Page {
+            check_runs: Vec<Run>,
+        }
+        #[derive(Deserialize)]
+        struct Run {
+            name: String,
+            status: String,
+            conclusion: Option<String>,
+        }
+        if !valid_repo_name(repo) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("invalid repository name or commit");
+        }
+        let token = self
+            .installation_token(
+                installation_id,
+                json!({ "repository_ids": [repo_id], "permissions": { "checks": "read" } }),
+            )
+            .await?;
+        let page: Page = self
+            .token_client(&token)?
+            .get(
+                format!("/repos/{repo}/commits/{sha}/check-runs"),
+                Some(&[("per_page", 100u32)]),
+            )
+            .await?;
+        Ok(page
+            .check_runs
+            .iter()
+            .map(|run| CiCheck::new(&run.name, &run.status, run.conclusion.as_deref()))
+            .collect())
+    }
+
     /// Client for every repository of an installation that can only read
     /// Dependabot alerts. Used by the weekly security digest.
     pub async fn alerts_client(&self, installation_id: i64) -> Result<Octocrab> {
@@ -444,6 +489,45 @@ impl RepoClient {
             )
             .await?;
         Ok(())
+    }
+
+    /// Resolves the review thread that starts with comment `comment_id`.
+    /// Reads at most 1000 threads of the pull request.
+    pub async fn resolve_thread(&self, number: i64, comment_id: i64) -> Result<()> {
+        const THREADS: &str = "query($owner:String!,$name:String!,$number:Int!,$cursor:String){\
+            repository(owner:$owner,name:$name){pullRequest(number:$number){\
+            reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}\
+            nodes{id comments(first:1){nodes{fullDatabaseId}}}}}}}";
+        const RESOLVE: &str =
+            "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}";
+        let (owner, name) = self.repo.split_once('/').context("repository name")?;
+        let comment_id = comment_id.to_string();
+        let mut cursor = serde_json::Value::Null;
+        for _ in 0..10 {
+            let data: serde_json::Value = self
+                .client
+                .graphql(&json!({
+                    "query": THREADS,
+                    "variables": { "owner": owner, "name": name, "number": number, "cursor": cursor }
+                }))
+                .await?;
+            let threads = &data["repository"]["pullRequest"]["reviewThreads"];
+            let found = threads["nodes"].as_array().into_iter().flatten().find(|t| {
+                t["comments"]["nodes"][0]["fullDatabaseId"].as_str() == Some(comment_id.as_str())
+            });
+            if let Some(thread) = found {
+                let _: serde_json::Value = self
+                    .client
+                    .graphql(&json!({ "query": RESOLVE, "variables": { "id": thread["id"] } }))
+                    .await?;
+                return Ok(());
+            }
+            if threads["pageInfo"]["hasNextPage"] != true {
+                break;
+            }
+            cursor = threads["pageInfo"]["endCursor"].clone();
+        }
+        bail!("review thread not found")
     }
 
     /// True when `login` can push to the repository.

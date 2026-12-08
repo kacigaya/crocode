@@ -9,7 +9,7 @@ use anyhow::{Context, anyhow};
 use crocode_core::config::{CONFIG_PATH, RepoConfig};
 use crocode_core::diff::FileDiff;
 use crocode_core::finding::{self, Category, Finding, Severity, ValidationOptions};
-use crocode_core::prompt::{self, PromptFile};
+use crocode_core::prompt::{self, CiCheck, CiState, PromptFile};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -216,6 +216,7 @@ pub async fn execute(
         })
         .collect();
     let boundary = uuid::Uuid::new_v4().simple().to_string();
+    let ci = ci_checks(state, job).await;
     let text = prompt::build(
         &prompt::PullRequest {
             repo: &job.repo_full_name,
@@ -228,6 +229,7 @@ pub async fn execute(
         &prompt_files,
         config.instructions.as_deref(),
         sast_hints.as_deref(),
+        ci.as_deref().unwrap_or_default(),
         &boundary,
     );
     let mut agent = agent;
@@ -322,9 +324,13 @@ pub async fn execute(
         &ValidationOptions {
             min_severity: config.min_severity,
             max_inline: config.max_comments,
+            // Only reviewed paths reach this. Checkout turns symlinks into plain files.
+            source: &|path| std::fs::read_to_string(repo_dir.join(path)).ok(),
         },
     );
-    let summary = assessment_summary(&validated, &coverage, sast_status);
+    // CI often finishes while the agent runs, so the report reads it again.
+    let ci = ci_checks(state, job).await;
+    let summary = assessment_summary(&validated, &coverage, sast_status, ci.as_deref());
     let verdict = assess(&validated, &coverage, sast_status);
     let seen = db::published_fingerprints(&state.db, job.repo_id, number, job.id).await?;
     // Findings that an earlier attempt of this review posted keep their rows.
@@ -417,6 +423,50 @@ struct Coverage {
     ignored: usize,
     removed: usize,
     unavailable: usize,
+}
+
+/// Check runs of the head commit. `None` when GitHub refuses the read, such
+/// as an App without the Checks permission.
+async fn ci_checks(state: &AppState, job: &db::Job) -> Option<Vec<CiCheck>> {
+    state
+        .github
+        .check_runs(
+            job.installation_id,
+            job.repo_id,
+            &job.repo_full_name,
+            &job.head_sha,
+        )
+        .await
+        .inspect_err(|err| info!(review = %job.id, error = %err, "check runs unavailable"))
+        .ok()
+}
+
+fn ci_row(ci: Option<&[CiCheck]>) -> String {
+    let Some(checks) = ci else {
+        return "⚪ Unknown | CroCode could not read the check runs. \
+                Give the GitHub App read-only **Checks** access."
+            .into();
+    };
+    let named = |state: CiState| {
+        let names: Vec<&str> = checks
+            .iter()
+            .filter(|c| c.state == state)
+            .map(|c| c.name.as_str())
+            .collect();
+        let shown: Vec<String> = names.iter().take(10).map(|n| format!("`{n}`")).collect();
+        let more = match names.len() - shown.len() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        (names.len(), format!("{}{more}", shown.join(", ")))
+    };
+    let total = count(checks.len(), "check run");
+    match (named(CiState::Failed), named(CiState::Running)) {
+        _ if checks.is_empty() => "⚪ Not run | No check runs on the head commit.".into(),
+        ((0, _), (0, _)) => format!("🟢 Passed | {total} passed on the head commit."),
+        ((0, _), (n, names)) => format!("🟡 Running | {n} of {total} not finished: {names}."),
+        ((n, names), _) => format!("🔴 Failed | {n} of {total} failed: {names}."),
+    }
 }
 
 fn select_files(files: &[PullFile], ignored: impl Fn(&str) -> bool) -> (Vec<&PullFile>, Coverage) {
@@ -515,6 +565,7 @@ fn assessment_summary(
     review: &finding::Validated,
     coverage: &Coverage,
     sast_status: &str,
+    ci: Option<&[CiCheck]>,
 ) -> String {
     let Verdict {
         emoji,
@@ -554,7 +605,7 @@ fn assessment_summary(
          {ignored} ignored by configuration. {removed} deleted files not sent. \
          {unavailable} without a usable patch or path. |\n\
          | Finding validation | Completed | {} findings retained; {} filtered out. |\n\
-         | Test execution | ⚪ Not run | Repository code and tests were not run. The review sandbox prohibits execution. |\n\n\
+         | CI checks | {} CroCode reads CI results from GitHub. It runs no repository code. |\n\n\
          #### Merge recommendation\n\n\
          > **{emoji} {label}**\n\
          >\n\
@@ -562,7 +613,8 @@ fn assessment_summary(
          You decide whether to merge. This review does not prove the PR is safe.",
         review.summary,
         review.findings.len(),
-        review.dropped
+        review.dropped,
+        ci_row(ci)
     )
 }
 
@@ -665,7 +717,9 @@ const SEVERITIES: [Severity; 5] = [
     Severity::Info,
 ];
 
-const STATUS_ICONS: [(&str, &str); 8] = [
+const STATUS_ICONS: [(&str, &str); 10] = [
+    ("🟢 Passed", "passed"),
+    ("🟡 Running", "partial"),
     ("🟢 Completed", "passed"),
     ("🟡 Partial", "partial"),
     ("🔴 Failed", "failed"),
@@ -810,21 +864,85 @@ pub fn comment_body(f: &Finding, slug: Option<&str>) -> String {
             "\n\n{fence}suggestion\n{}\n{fence}",
             suggestion.trim_end_matches('\n')
         ));
+    } else if let Some(fix) = &f.fix {
+        if let Some(slug) = slug {
+            body.push_str(&format!(
+                "\n\n<sub>Reply `@{slug} apply` to commit this fix.</sub>"
+            ));
+        }
+        let fence = fence(fix);
+        body.push_str(&format!("\n\n{fence}diff\n{fix}\n{fence}"));
     }
     body
+}
+
+/// Lines of the fenced `kind` block that ends a `comment_body`.
+fn trailing_block<'a>(body: &'a str, kind: &str) -> Option<Vec<&'a str>> {
+    let lines: Vec<&str> = body.lines().collect();
+    let (close, before) = lines.split_last()?;
+    if close.len() < 3 || !close.bytes().all(|b| b == b'`') {
+        return None;
+    }
+    // The fence outlasts every backtick run in the block, so the last line
+    // that starts with it opens the block. Agent text cannot stand in for it.
+    let start = before.iter().rposition(|l| l.starts_with(close))?;
+    (before[start] == format!("{close}{kind}")).then(|| before[start + 1..].to_vec())
 }
 
 /// Lines of the suggestion block that ends a `comment_body`. An empty list
 /// deletes the commented lines.
 pub fn parse_suggestion(body: &str) -> Option<Vec<&str>> {
-    let lines: Vec<&str> = body.lines().collect();
-    let close = *lines.last()?;
-    if close.len() < 3 || !close.bytes().all(|b| b == b'`') {
+    trailing_block(body, "suggestion")
+}
+
+/// Lines of the fix diff that ends a `comment_body`. See `finding::fix_diff`.
+pub fn parse_fix(body: &str) -> Option<Vec<&str>> {
+    trailing_block(body, "diff")
+}
+
+/// Applies a fix diff to `text`. Returns `None` when the diff is malformed or
+/// its removed lines differ from `text`, so a changed file is never patched.
+pub fn apply_fix(text: &str, diff: &[&str]) -> Option<String> {
+    let file: Vec<&str> = text.lines().collect();
+    let mut hunks = Vec::new();
+    let (mut rest, mut previous_end) = (diff, 0);
+    while let [header, tail @ ..] = rest {
+        let (old, new) = header
+            .strip_prefix("@@ -")?
+            .strip_suffix(" @@")?
+            .split_once(" +")?;
+        let (start, removed) = old.split_once(',')?;
+        let (start, removed): (usize, usize) = (start.parse().ok()?, removed.parse().ok()?);
+        let added: usize = new.split_once(',')?.1.parse().ok()?;
+        let end = start.checked_add(removed)?.checked_sub(1)?;
+        if start <= previous_end || removed == 0 || tail.len() < removed.checked_add(added)? {
+            return None;
+        }
+        let (old, tail) = tail.split_at(removed);
+        let (new, tail) = tail.split_at(added);
+        let old: Vec<&str> = old
+            .iter()
+            .map(|l| l.strip_prefix('-'))
+            .collect::<Option<_>>()?;
+        let new: Vec<&str> = new
+            .iter()
+            .map(|l| l.strip_prefix('+'))
+            .collect::<Option<_>>()?;
+        if file.get(start - 1..end)? != old {
+            return None;
+        }
+        hunks.push((start, end, new));
+        (rest, previous_end) = (tail, end);
+    }
+    if hunks.is_empty() {
         return None;
     }
-    let open = format!("{close}suggestion");
-    let start = lines.iter().rposition(|l| *l == open)?;
-    Some(lines[start + 1..lines.len() - 1].to_vec())
+    // Last hunk first, so earlier line numbers stay valid.
+    let mut out = text.to_owned();
+    for (start, end, new) in hunks.into_iter().rev() {
+        out = replace_lines(&out, start, end, &new)?;
+    }
+    Some(out)
 }
 
 /// Replaces lines `start..=end` (1-based) of `text` with `new`, keeping the
@@ -1182,6 +1300,7 @@ mod tests {
             title: "SQL built from input".into(),
             body: "Use bind parameters.".into(),
             suggestion: suggestion.map(String::from),
+            fix: None,
             fingerprint: "f".into(),
             inline,
         }
@@ -1314,6 +1433,71 @@ mod tests {
     }
 
     #[test]
+    fn fix_round_trips_and_rejects_a_changed_file() {
+        let text = "import a\r\nimport b\r\n\r\nfun f() {\r\n    x.only(`s`)\r\n}\r\n";
+        let edit = |start_line, end_line, replacement: &str| finding::Edit {
+            start_line,
+            end_line,
+            replacement: replacement.into(),
+        };
+        let edits = [
+            edit(2, 2, "import b\nimport only"),
+            edit(5, 5, "    x.only(```s```)"),
+            edit(6, 6, ""),
+        ];
+        let diff = finding::fix_diff(text, &edits).unwrap();
+        assert_eq!(
+            diff,
+            "@@ -2,1 +2,2 @@\n-import b\n+import b\n+import only\n\
+             @@ -5,1 +6,1 @@\n-    x.only(`s`)\n+    x.only(```s```)\n@@ -6,1 +7,0 @@\n-}"
+        );
+        let mut f = finding(true, None);
+        f.fix = Some(diff);
+        let body = comment_body(&f, Some("crocode-bot"));
+        assert!(body.contains("Reply `@crocode-bot apply` to commit this fix."));
+        assert!(body.contains("\n````diff\n@@ -2,1 +2,2 @@\n"));
+        assert!(parse_suggestion(&body).is_none());
+        let crlf = body.replace('\n', "\r\n");
+        let block = parse_fix(&crlf).unwrap();
+        assert_eq!(
+            apply_fix(text, &block).unwrap(),
+            "import a\r\nimport b\r\nimport only\r\n\r\nfun f() {\r\n    x.only(```s```)\r\n"
+        );
+
+        let block = parse_fix(&body).unwrap();
+        assert!(apply_fix(&text.replace("import b", "import c"), &block).is_none());
+        assert!(apply_fix("import a\n", &block).is_none());
+        for bad in [
+            &[][..],
+            &["@@ -1,0 +1,1 @@", "+x"],
+            &["@@ -1,1 +1,1 @@", "-import a"],
+            &["@@ -1,1 +1,1 @@", "+import a", "+x"],
+            &[
+                "@@ -1,1 +1,0 @@",
+                "-import a",
+                "@@ -1,1 +1,0 @@",
+                "-import a",
+            ],
+            &["@@ -18446744073709551615,2 +1,0 @@", "-a", "-b"],
+            &["-import a"],
+        ] {
+            assert!(apply_fix(text, bad).is_none(), "{bad:?}");
+        }
+        assert!(parse_fix(&comment_body(&finding(true, Some("x")), None)).is_none());
+
+        // A block in the agent text never replaces the worker's block.
+        f.body = "````suggestion\nevil\n````\n\n```diff\n@@ -1,1 +1,0 @@\n-import a\n```".into();
+        let body = comment_body(&f, None);
+        assert!(parse_suggestion(&body).is_none());
+        assert_eq!(parse_fix(&body).unwrap()[0], "@@ -2,1 +2,2 @@");
+        f.fix = None;
+        f.suggestion = Some("ok".into());
+        let body = comment_body(&f, None);
+        assert!(parse_fix(&body).is_none());
+        assert_eq!(parse_suggestion(&body).unwrap(), ["ok"]);
+    }
+
+    #[test]
     fn suggestion_round_trips() {
         let body = comment_body(
             &finding(true, Some("let s = \"```\";\n  x\n")),
@@ -1415,8 +1599,15 @@ mod tests {
                     unavailable: 1,
                     ..full(2)
                 };
-                for coverage in [full(1), partial] {
-                    let summary = assessment_summary(review, &coverage, status);
+                let ci = ["completed", "queued"].map(|s| CiCheck::new("build", s, None));
+                for (coverage, ci) in [
+                    (full(1), None),
+                    (partial, Some(&ci[..])),
+                    (full(1), Some(&ci[..1])),
+                    (full(1), Some(&ci[1..])),
+                    (full(1), Some(&ci[..0])),
+                ] {
+                    let summary = assessment_summary(review, &coverage, status, ci);
                     for agent in [Agent::Claude, Agent::Codex, Agent::OpenCode] {
                         let verdict = assess(review, &coverage, status);
                         let body = review_body(&report(&summary, verdict, agent), &findings, true);
@@ -1427,6 +1618,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ci_row_reports_the_worst_state() {
+        let run = |name: &str, status, conclusion| CiCheck::new(name, status, conclusion);
+        let passed = run("build", "completed", Some("success"));
+        let failed = run("unit `tests`", "completed", Some("failure"));
+        let running = run("e2e", "in_progress", None);
+        assert_eq!(
+            ci_row(Some(&[])),
+            "⚪ Not run | No check runs on the head commit."
+        );
+        assert_eq!(
+            ci_row(Some(std::slice::from_ref(&passed))),
+            "🟢 Passed | 1 check run passed on the head commit."
+        );
+        assert_eq!(
+            ci_row(Some(&[passed.clone(), running.clone()])),
+            "🟡 Running | 1 of 2 check runs not finished: `e2e`."
+        );
+        assert_eq!(
+            ci_row(Some(&[passed, running, failed.clone()])),
+            "🔴 Failed | 1 of 3 check runs failed: `unit  tests`."
+        );
+        let row = ci_row(Some(&vec![failed; 12]));
+        assert!(row.ends_with("`unit  tests` and 2 more."), "{row}");
     }
 
     fn clean() -> Verdict {
@@ -1578,7 +1795,7 @@ mod tests {
             removed: 0,
             unavailable: 0,
         };
-        let summary = assessment_summary(&review, &coverage, "completed");
+        let summary = assessment_summary(&review, &coverage, "completed", None);
         assert!(summary.contains("| File coverage | 🟢 Eligible files included |"));
         assert!(summary.contains("2/3 changed file patches included in the agent prompt."));
         assert!(summary.contains("1 ignored by configuration. 0 deleted files not sent."));
@@ -1595,7 +1812,8 @@ mod tests {
             removed: 1,
             ..Default::default()
         };
-        let summary = assessment_summary(&finding::Validated::default(), &coverage, "completed");
+        let summary =
+            assessment_summary(&finding::Validated::default(), &coverage, "completed", None);
         assert!(summary.contains("Manual review needed"));
         assert!(summary.contains("1 deleted files not sent"));
         assert!(!summary.contains("No blocking findings"));
@@ -1611,7 +1829,7 @@ mod tests {
             removed: 0,
             unavailable: 1,
         };
-        let summary = assessment_summary(&review, &coverage, "completed");
+        let summary = assessment_summary(&review, &coverage, "completed", None);
         assert!(summary.contains("| File coverage | 🟡 Incomplete |"));
         assert!(summary.contains("1 without a usable patch or path."));
         assert!(summary.contains("Manual review needed. Review coverage is incomplete."));
@@ -1625,7 +1843,7 @@ mod tests {
                 .into(),
             ..Default::default()
         };
-        let summary = assessment_summary(&review, &full(8), "completed");
+        let summary = assessment_summary(&review, &full(8), "completed", None);
         let verdict = assess(&review, &full(8), "completed");
         let body = review_body(&report(&summary, verdict, Agent::Codex), &[], false);
         assert!(body.contains("**No blocking findings** · No new findings"));
@@ -1642,7 +1860,8 @@ mod tests {
                     unavailable: 1,
                     ..full(8)
                 },
-                "completed"
+                "completed",
+                None
             )
             .contains("Manual review needed")
         );
@@ -1651,7 +1870,8 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            assessment_summary(&filtered, &full(8), "completed").contains("Manual review needed")
+            assessment_summary(&filtered, &full(8), "completed", None)
+                .contains("Manual review needed")
         );
     }
 
@@ -1665,9 +1885,9 @@ mod tests {
             ("timed_out", "🟡 Timed out"),
             ("disabled", "⚪ Not run"),
         ] {
-            let summary = assessment_summary(&review, &full(1), status);
+            let summary = assessment_summary(&review, &full(1), status, None);
             assert!(summary.contains(&format!("| OpenGrep | {expected} |")));
-            assert!(summary.contains("| Test execution | ⚪ Not run |"));
+            assert!(summary.contains("| CI checks | ⚪ Unknown | CroCode could not read"));
             if status != "completed" {
                 assert!(summary.contains("Manual review needed"));
                 assert!(!summary.contains("No blocking findings"));
@@ -1681,7 +1901,7 @@ mod tests {
             findings: vec![finding(true, None)],
             ..Default::default()
         };
-        let summary = assessment_summary(&review, &full(1), "completed");
+        let summary = assessment_summary(&review, &full(1), "completed", None);
         let verdict = assess(&review, &full(1), "completed");
         // Previously published findings are not sent as new comments.
         let body = review_body(&report(&summary, verdict, Agent::Claude), &[], false);

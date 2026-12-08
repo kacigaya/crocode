@@ -302,6 +302,7 @@ For completed reviews, `summary` includes confidence, an advisory merge recommen
 and review coverage. It uses Markdown tables, a confidence meter, sections, and bullet points for checks performed,
 checks not run, worker check results, and review advice. Agent-reported checks are labeled.
 Test-code inspection does not mean that tests were executed.
+The worker check results include a **CI checks** row with the state of the head commit's GitHub check runs.
 Each finding's `body` includes its confidence and reason.
 Scores range from 0 to 100. They are agent estimates, not measured probabilities.
 Missing or invalid scores show as “Not reported.” Older reviews keep their original text.

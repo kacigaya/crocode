@@ -15,7 +15,7 @@ use tracing::{info, warn};
 use crate::AppState;
 use crate::db;
 use crate::github::{RepoClient, status_code, valid_repo_name};
-use crate::review::{parse_suggestion, replace_lines};
+use crate::review::{apply_fix, parse_fix, parse_suggestion, replace_lines};
 
 /// GitHub caps webhook payloads at 25 MB.
 pub const MAX_BODY: usize = 25 * 1024 * 1024;
@@ -460,24 +460,34 @@ async fn apply_suggestion(
     {
         return Ok(format!("Reply to a suggestion from @{bot} to apply it."));
     }
-    let Some(new) = parse_suggestion(&comment.body) else {
+    let suggestion = parse_suggestion(&comment.body);
+    let fix = parse_fix(&comment.body);
+    if suggestion.is_none() && fix.is_none() {
         return Ok("This comment has no suggested change.".into());
+    }
+    let range = match (comment.line, comment.side.as_deref()) {
+        (Some(end), Some("RIGHT")) => Some((comment.start_line.unwrap_or(end), end)),
+        _ => None,
     };
-    let (Some(end), Some("RIGHT")) = (comment.line, comment.side.as_deref()) else {
+    // A fix names its own lines, so it does not need the comment position.
+    if suggestion.is_some() && range.is_none() {
         return Ok("This comment is outdated. Request a new review.".into());
-    };
-    let start = comment.start_line.unwrap_or(end);
+    }
     let Some((text, blob)) = gh.file(&comment.path, &pull.head.sha).await? else {
         return Ok("The file no longer exists.".into());
     };
-    let Some(updated) = replace_lines(&text, start as usize, end as usize, &new) else {
+    let updated = match (&suggestion, range) {
+        (Some(new), Some((start, end))) => replace_lines(&text, start as usize, end as usize, new),
+        _ => apply_fix(&text, fix.as_deref().unwrap_or_default()),
+    };
+    let Some(updated) = updated else {
         return Ok("The commented lines are no longer in the file.".into());
     };
     if updated == text {
         return Ok("The file already contains this change.".into());
     }
     let message = format!(
-        "Apply suggestion from code review\n\nCo-authored-by: {login} <{id}+{login}@users.noreply.github.com>",
+        "fix: apply suggestion from code review\n\nCo-authored-by: {login} <{id}+{login}@users.noreply.github.com>",
         login = user.login,
         id = user.id,
     );
@@ -485,7 +495,13 @@ async fn apply_suggestion(
         .put_file(&comment.path, &pull.head.name, &blob, &updated, &message)
         .await
     {
-        Ok(sha) => Ok(format!("Applied in {sha}.")),
+        Ok(sha) => {
+            // The commit is done, so a failure here only leaves the thread open.
+            if let Err(err) = gh.resolve_thread(number, thread).await {
+                warn!(error = %err, "resolve review thread");
+            }
+            Ok(format!("Applied in {sha}."))
+        }
         Err(err) => match err.downcast_ref::<octocrab::Error>().and_then(status_code) {
             Some(409) => Ok("The file changed. Try again on the latest commit.".into()),
             Some(code) => {
