@@ -354,13 +354,38 @@ A request for a commit that already has a finished review queues it again.
 CroCode then posts a new review with only the findings that it did not post before.
 A request while the review is queued or running changes nothing.
 
+## CI checks
+
+CroCode does not run repository code, builds, or tests.
+It reads the check runs that GitHub reports for the head commit, such as GitHub Actions jobs.
+The agent receives each check name and its state as a hint. Check names are untrusted data.
+The review shows a **CI checks** row: passed, failed with the check names, running, or not run.
+CroCode reads the check runs again after the agent finishes, so the row can show a later state than the agent saw.
+
+The GitHub App needs the read-only **Checks** permission. See
+[enable CI results](github-app.md#enable-ci-results-on-an-existing-app).
+
+Limits:
+
+- CroCode does not wait for CI. A review can finish while checks still run. Request a new review to refresh the row.
+- CroCode reads the first 100 check runs. It does not read logs or annotations.
+- Commit statuses from the older status API are not read.
+- A failed check does not change the merge recommendation.
+
 ## Apply a suggestion
 
 To commit a CroCode suggested change, reply to its review comment with a line that is only `@my-crocode-app apply`.
 Use the app slug. `@my-crocode-app[bot] apply` also works.
 CroCode commits the change to the pull request branch as its bot account.
-The commit message has a `Co-authored-by:` trailer for the user who replied.
+The commit message is `fix: apply suggestion from code review`, in the Conventional Commits format.
+It has a `Co-authored-by:` trailer for the user who replied.
+Some fixes need lines outside the commented range, such as a missing import. GitHub suggestions cannot hold them.
+For these, CroCode shows a diff of the same file under the finding. The same reply commits it.
+CroCode commits a diff only when every removed line still matches the file. It can then also apply on an outdated comment.
+A fix never changes another file. The dashboard does not show the diff.
+After the commit, CroCode resolves the review thread.
 CroCode then replies in the thread with the commit or the reason it did not apply.
+If GitHub refuses to resolve the thread, the commit stays and the thread stays open.
 
 Only users with write access to the repository can apply a suggestion.
 CroCode does not push to forks, outdated comments, or files that changed since the comment.

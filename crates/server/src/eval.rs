@@ -371,6 +371,7 @@ pub async fn execute(args: Vec<String>, cancel: &CancellationToken) -> Result<()
             &files,
             None,
             None,
+            &[],
             &uuid::Uuid::new_v4().simple().to_string(),
         );
         let attempt = crate::runner::run(
@@ -405,6 +406,7 @@ pub async fn execute(args: Vec<String>, cancel: &CancellationToken) -> Result<()
         &ValidationOptions {
             min_severity: finding::Severity::Low,
             max_inline: 20,
+            source: &|_| None,
         },
     );
     let score = score(&fixture.expected, &validated.findings, matches.as_deref())?;
@@ -532,6 +534,7 @@ mod tests {
             title: "Unrelated issue nearby".into(),
             body: "different bug".into(),
             suggestion: None,
+            fix: None,
             fingerprint: "f1".into(),
             inline: true,
         }];

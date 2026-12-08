@@ -9,6 +9,7 @@ Use the manual steps when you configure an existing app or keep secrets in envir
 Use one GitHub App for webhook delivery, repository access, and dashboard user access.
 The worker creates a separate installation token for each repository review.
 It requests only `contents: read` and `pull_requests: write` for that token.
+It reads CI check runs with a second token that requests only `checks: read`.
 
 These steps follow the official [app registration guide](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) and [permission guide](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app).
 
@@ -59,6 +60,7 @@ These steps follow the official [app registration guide](https://docs.github.com
    | Contents | Read and write | Read code and base-commit config. Fetch PR heads. Commit suggestions on request. |
    | Pull requests | Read and write | Read diffs. Create `COMMENT` reviews. |
    | Issues | Read-only | Receive pull request comment events for review requests. |
+   | Checks | Read-only | Optional. Read the CI check runs of the head commit for the review. |
    | Dependabot alerts | Read-only | Read open dependency alerts for the dashboard. |
    | Metadata | Read-only | Identify repositories. GitHub includes this permission. |
 
@@ -125,6 +127,16 @@ See [request a review](configuration.md#request-a-review).
 4. Approve the new permission for each installation on GitHub.
 
 See [apply a suggestion](configuration.md#apply-a-suggestion).
+
+## Enable CI results on an existing App
+
+1. Open the GitHub App settings.
+2. Under **Permissions & events**, set repository **Checks** to **Read-only**.
+3. Save the change.
+4. Approve the new permission for each installation on GitHub.
+
+Without this permission, reviews still run. The CI checks row shows **Unknown**.
+See [CI checks](configuration.md#ci-checks).
 
 ## Enable the vulnerability panel on an existing App
 

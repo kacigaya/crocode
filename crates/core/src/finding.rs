@@ -15,6 +15,8 @@ use crate::diff::FileDiff;
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_BODY_CHARS: usize = 4_000;
 pub const MAX_SUGGESTION_CHARS: usize = 4_000;
+pub const MAX_FIX_EDITS: usize = 8;
+pub const MAX_FIX_CHARS: usize = 8_000;
 pub const MAX_SUMMARY_CHARS: usize = 4_000;
 /// Findings beyond this count are dropped before validation.
 pub const MAX_RAW_FINDINGS: usize = 200;
@@ -107,6 +109,51 @@ impl Confidence {
     }
 }
 
+/// One replacement of whole lines in the file of a finding.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Edit {
+    pub start_line: u32,
+    pub end_line: u32,
+    #[serde(default)]
+    pub replacement: String,
+}
+
+/// Renders `edits` to `text` as a diff without context lines. Each edit
+/// becomes a `@@ -start,old +start,new @@` header, the removed lines, then the
+/// added lines. The removed lines let the apply command detect a changed file.
+///
+/// Returns `None` when the edits are empty, unordered, overlapping, outside
+/// the file, or too large.
+pub fn fix_diff(text: &str, edits: &[Edit]) -> Option<String> {
+    if edits.is_empty() || edits.len() > MAX_FIX_EDITS {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    let (mut previous_end, mut shift) = (0usize, 0isize);
+    for edit in edits {
+        let (start, end) = (edit.start_line as usize, edit.end_line as usize);
+        if start <= previous_end || end < start {
+            return None;
+        }
+        let old = lines.get(start - 1..end)?;
+        let replacement = strip_control(&edit.replacement);
+        let new: Vec<&str> = replacement.lines().collect();
+        out.push(format!(
+            "@@ -{start},{} +{},{} @@",
+            old.len(),
+            start.checked_add_signed(shift)?,
+            new.len()
+        ));
+        out.extend(old.iter().map(|line| format!("-{line}")));
+        out.extend(new.iter().map(|line| format!("+{line}")));
+        shift += new.len() as isize - old.len() as isize;
+        previous_end = end;
+    }
+    let diff = out.join("\n");
+    (diff.chars().count() <= MAX_FIX_CHARS).then_some(diff)
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RawFinding {
     pub path: String,
@@ -122,6 +169,8 @@ pub struct RawFinding {
     #[serde(default)]
     pub suggestion: Option<String>,
     #[serde(default)]
+    pub fix: Option<Vec<Edit>>,
+    #[serde(default)]
     pub confidence: Option<Confidence>,
 }
 
@@ -136,6 +185,8 @@ pub struct Finding {
     pub title: String,
     pub body: String,
     pub suggestion: Option<String>,
+    /// Diff from `fix_diff` for a fix that a suggestion cannot hold.
+    pub fix: Option<String>,
     /// Stable ID used to skip findings already posted on this pull request.
     pub fingerprint: String,
     /// True when the finding can be an inline comment on the diff.
@@ -144,9 +195,11 @@ pub struct Finding {
 
 pub const NO_GAPS_REPORTED: &str = "No additional gaps reported.";
 
-pub struct ValidationOptions {
+pub struct ValidationOptions<'a> {
     pub min_severity: Severity,
     pub max_inline: usize,
+    /// Reads a reviewed file at the head commit. Fixes are rendered against it.
+    pub source: &'a dyn Fn(&str) -> Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -165,7 +218,7 @@ pub struct Validated {
 pub fn validate(
     review: AgentReview,
     files: &HashMap<String, FileDiff>,
-    options: &ValidationOptions,
+    options: &ValidationOptions<'_>,
 ) -> Validated {
     let mut summary = sanitize_text(&review.summary);
     truncate_chars(&mut summary, MAX_SUMMARY_CHARS);
@@ -221,6 +274,7 @@ pub fn validate(
             if inline >= options.max_inline {
                 finding.inline = false;
                 finding.suggestion = None;
+                finding.fix = None;
             } else {
                 inline += 1;
             }
@@ -269,7 +323,7 @@ fn append_checks(summary: &mut String, title: &str, checks: &[String], empty: &s
 fn validate_one(
     raw: RawFinding,
     files: &HashMap<String, FileDiff>,
-    options: &ValidationOptions,
+    options: &ValidationOptions<'_>,
 ) -> Option<Finding> {
     if raw.severity < options.min_severity || raw.line == 0 {
         return None;
@@ -294,6 +348,11 @@ fn validate_one(
         .suggestion
         .filter(|s| inline && !s.trim().is_empty() && s.chars().count() <= MAX_SUGGESTION_CHARS)
         .map(|s| strip_control(&s));
+    // A fix is applied by a reply to the inline comment.
+    let fix = raw
+        .fix
+        .filter(|_| inline && suggestion.is_none())
+        .and_then(|edits| fix_diff(&(options.source)(&path)?, &edits));
 
     let anchor = diff
         .line(raw.line)
@@ -310,6 +369,7 @@ fn validate_one(
         title,
         body,
         suggestion,
+        fix,
         fingerprint,
         inline,
     })
@@ -395,14 +455,63 @@ mod tests {
             title: title.into(),
             body: "why".into(),
             suggestion: Some("fixed".into()),
+            fix: None,
             confidence: None,
         }
     }
 
-    fn opts() -> ValidationOptions {
+    fn opts() -> ValidationOptions<'static> {
         ValidationOptions {
             min_severity: Severity::Low,
             max_inline: 10,
+            source: &|_| Some("one\ntwo\nthree\nfour\n".into()),
+        }
+    }
+
+    #[test]
+    fn fix_needs_an_inline_finding_without_a_suggestion() {
+        let edit = |start_line, end_line, replacement: &str| Edit {
+            start_line,
+            end_line,
+            replacement: replacement.into(),
+        };
+        let with_fix = |line, suggestion: Option<&str>, edits: Vec<Edit>| RawFinding {
+            suggestion: suggestion.map(String::from),
+            fix: Some(edits),
+            ..raw("src/a.rs", line, Severity::High, &format!("t{line}"))
+        };
+        let review = AgentReview {
+            findings: vec![
+                with_fix(2, None, vec![edit(1, 1, "one\nzero"), edit(4, 4, "4\u{7}")]),
+                with_fix(3, Some("s"), vec![edit(1, 1, "x")]),
+                with_fix(9, None, vec![edit(1, 1, "x")]),
+            ],
+            ..Default::default()
+        };
+        let out = validate(review, &files(), &opts());
+        let fix = |title: &str| {
+            let f = out.findings.iter().find(|f| f.title == title).unwrap();
+            f.fix.as_deref()
+        };
+        assert_eq!(
+            fix("t2"),
+            Some("@@ -1,1 +1,2 @@\n-one\n+one\n+zero\n@@ -4,1 +5,1 @@\n-four\n+4")
+        );
+        assert_eq!(fix("t3"), None, "a suggestion wins");
+        assert_eq!(fix("t9"), None, "not an inline finding");
+
+        let text = "one\ntwo\n";
+        for bad in [
+            vec![],
+            vec![edit(0, 1, "x")],
+            vec![edit(2, 1, "x")],
+            vec![edit(2, 3, "x")],
+            vec![edit(2, 2, "x"), edit(1, 1, "y")],
+            vec![edit(1, 2, "x"), edit(2, 2, "y")],
+            vec![edit(1, 1, &"x".repeat(MAX_FIX_CHARS))],
+            vec![edit(1, 1, "x"); MAX_FIX_EDITS + 1],
+        ] {
+            assert!(fix_diff(text, &bad).is_none(), "{bad:?}");
         }
     }
 
@@ -487,6 +596,7 @@ mod tests {
             &ValidationOptions {
                 min_severity: Severity::Info,
                 max_inline: 1,
+                ..opts()
             },
         );
         assert_eq!(out.findings.len(), 2);

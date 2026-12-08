@@ -88,6 +88,11 @@ The API checks that the user has write access to the repository through GitHub, 
 Only then does it mint a token scoped to one repository with Contents write and Pull requests write.
 It applies only a suggestion block from a comment by the CroCode bot, at the line range GitHub reports for the current head.
 The commit uses the file's blob SHA, so it fails when the file changed after CroCode read it.
+A fix diff applies the same way. It must be the last block of a comment by the CroCode bot, and it changes only the commented file.
+CroCode commits it only when each removed line equals the line in the file at the head commit.
+The worker renders the removed lines from its checkout. The agent supplies only line numbers and new text.
+A fenced block in agent text cannot replace the worker's block, because the block's fence is longer than any backtick run inside it.
+After the commit, the same token resolves that one review thread through the GraphQL API.
 CroCode does not push to forks. Branch protection still applies.
 No agent runs, and the token never leaves the API process.
 The dashboard API asks GitHub which installations a user can access.
@@ -96,6 +101,9 @@ The API does not store user tokens in Postgres.
 Access changes can take up to the cache lifetime to appear.
 
 The worker creates a repository-scoped installation token with Contents read and Pull requests write.
+It reads CI check runs with a second one-repository token that has only Checks read.
+A missing Checks permission cannot break the review token. The pull request author controls check names.
+CroCode strips control characters, backticks, and pipes from them and shows them in code spans.
 It passes the checkout token through `GIT_CONFIG_*` environment variables.
 It does not put the token in a Git URL or argument.
 Git runs without global or system config and without interactive prompts.

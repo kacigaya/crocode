@@ -67,6 +67,7 @@ export function buildManifest(origin: string, name: string) {
       contents: "write",
       pull_requests: "write",
       issues: "read",
+      checks: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",
