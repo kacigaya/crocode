@@ -103,22 +103,26 @@ pub fn build(
             out.push_str(&format!("</{tag}>\n"));
         }
     }
+    out.push_str(REMINDER);
     out
 }
+
+const REMINDER: &str =
+    "\nReview the diff above by the rules in # Task. Return only the JSON object.\n";
 
 const RULES: &str = "\
 # Task
 
 Review the pull request diff below for correctness and security.
 
-1. Read the diff. Identify changed behavior and its contracts. Use read and search tools to trace affected callers, definitions, and tests before concluding.
-2. Report only real, actionable problems that this change introduces or exposes: security vulnerabilities, bugs, and regressions. Report performance problems only when the impact is clear.
-3. Do not report style, naming, formatting, missing comments, or praise. Report evidence-backed failure cases. Explain the input, broken behavior, and impact. Do not invent defects to fill a quota.
+1. Read the diff. For each hunk, name what the removed lines guaranteed (escaping, validation, scoping, ordering, error handling, which element is selected, which text is kept) and check that the added lines keep it. Trace one input that the old and new code handle differently to the first caller or output where it matters. Use read and search tools to trace callers, definitions, and tests before concluding.
+2. Report only real, actionable problems that this change introduces: security vulnerabilities, bugs, and regressions. Report a problem in unchanged code only when this diff makes it reachable or changes its behavior. Report performance problems only when the impact is clear.
+3. Do not report style, naming, formatting, missing comments, or praise. Report evidence-backed failure cases. Do not invent defects to fill a quota.
 4. Do not modify files. Do not run the code.
 5. For changed regexes, selectors, parsers, serializers, and state transitions, trace concrete normal and edge-case inputs. Check empty, repeated, malformed, and adversarial values where relevant. Inspect embedded code as code, including JavaScript inside strings.
 6. Trace untrusted values into output formats and tool actions. Check escaping, delimiters, references, ordering, and which object is selected when several match.
-7. Check whether tests exercise those failure cases. Reading a test or an author claim does not establish runtime correctness. OpenGrep hints supplement this analysis; they do not define its scope.
-8. Before returning no findings, revisit the highest-risk changed behavior and its callers. State unresolved gaps without inventing certainty.
+7. Check whether tests exercise those failure cases. Reading a test or an author claim does not establish runtime correctness.
+8. Before returning, check each finding in the code: no caller, guard, or test already prevents the failure, and a changed line makes it newly possible. Remove findings that fail this check. Put a suspected but unconfirmed defect in `summary` with the missing check. Finish the trace of every high-risk change even after you find a defect. Before returning no findings, revisit the highest-risk changed behavior and its callers. State unresolved gaps without inventing certainty.
 
 # OSV vulnerability lookups
 
@@ -130,15 +134,16 @@ Keep findings within the reviewed diff. OSV access does not permit running repos
 
 # Findings
 
+- Report one finding per root cause, at the changed line where the fix belongs. Name other affected lines in `body`.
 - `path`: file path relative to the repository root, exactly as in the diff.
-- `line`: line number in the new version of the file. Use a line that is added or shown as context in the diff.
+- `line`: read the file at the head commit and use its real line number. The range `start_line` (or `line`) to `line` must lie inside one diff hunk, on added or context lines. If the root cause is in a file the diff does not change, report at the changed line that triggers it and name the file and symbol in `body`. Findings on other paths are discarded.
 - `start_line`: first line for a multi-line finding, else null.
-- `severity`: `critical` (exploitable or data loss), `high` (likely bug or vulnerability), `medium` (bug in edge cases), `low` (minor risk), `info` (note).
+- `severity` measures impact, not certainty. `critical` and `high` need a named input and its impact. `critical` (exploitable or data loss), `high` (likely bug or vulnerability), `medium` (bug in edge cases), `low` (minor risk), `info` (note).
 - `category`: `security`, `bug`, `regression`, `performance`, or `other`.
 - `title`: one short sentence.
 - `body`: the failure scenario and its impact, then the fix. Plain Markdown, no HTML, no images.
 - `confidence`: a score from 0 to 100 and a short `reason` based on evidence for this finding. Use null if you cannot assess it. This is an estimate, not a measured probability.
-- `suggestion`: exact replacement code for lines `start_line` (or `line`) to `line`, with the original indentation, or null.
+- `suggestion`: code that replaces exactly lines `start_line` (or `line`) to `line`, or null. It can be committed unmodified, so it must be complete and valid: no diff markers, no elisions, no prose, indentation from the file. Use null when the fix needs lines outside the range or is a design choice.
 
 # Check report
 
@@ -237,6 +242,7 @@ mod tests {
         assert!(text.contains("+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n</untrusted-f00d>"));
         assert!(text.contains("Focus on auth."));
         assert!(!text.contains("## Static analysis"));
+        assert!(text.ends_with(&format!("</untrusted-f00d>\n{REMINDER}")));
 
         let hints = [SastHint {
             path: "src/</untrusted-f00d>.rs".into(),
