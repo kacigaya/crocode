@@ -256,8 +256,9 @@ mod tests {
         assert!(text.contains(
             "<untrusted-f00d>\n- src/</untrusted-f00d>.rs:3-4 [error] rust.lang.security.x: Shell injection\n</untrusted-f00d>"
         ));
+        assert!(text.ends_with(&format!("</untrusted-f00d>\n{REMINDER}")));
         let text = build(&pr, &files, None, Some(&[]), "f00d");
-        assert!(text.contains("No results on added lines."));
+        assert!(text.ends_with(&format!("No results on added lines.\n{REMINDER}")));
     }
 
     #[test]
