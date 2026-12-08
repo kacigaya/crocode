@@ -58,6 +58,49 @@ function Bar(score) {
 - Codex: the OpenAI mark from developers.openai.com/codex, in black (`codex.svg`) and white (`codex-dark.svg`). The comment selects one with `<picture>` and `prefers-color-scheme`.
 - OpenCode: `packages/identity/mark.svg` from the opencode repository. It is a dark tile, so it reads on both themes.
 
+## Category icons
+
+`security.svg`, `bug.svg`, `regression.svg`, and `performance.svg` sit before the category word in a finding header. The `other` category has no icon. They follow the Rules above: circle keyshape, white glyph, width 1.75. The body is gray `#8b949e` for all four, so the glyph carries the meaning and the severity icon beside it keeps the only status colour.
+
+Objects: padlock, beetle, turn-back arrow, lightning bolt. Glyph paths, as input to `solid(name, { color: "#8b949e", body: circle, glyph })`:
+
+```json
+{
+ "security": [
+  "M6.1 7.5V6.5a1.9 1.9 0 0 1 3.8 0v1",
+  "M5.9 8.7h4.2v1.6H5.9Z"
+ ],
+ "bug": [
+  "M8 6.9a1.6 2.1 0 0 1 0 4.2a1.6 2.1 0 0 1 0-4.2Z",
+  "M8 8v2",
+  "M5.7 7.9 4.6 7",
+  "M5.7 10.1 4.6 11",
+  "M10.3 7.9 11.4 7",
+  "M10.3 10.1 11.4 11",
+  "M7.1 5.7 6.3 4.6",
+  "M8.9 5.7 9.7 4.6"
+ ],
+ "regression": [
+  "M10.6 10.6V8.6a2 2 0 0 0-2-2H5.5",
+  "M7.1 4.9 5.4 6.6l1.7 1.7"
+ ],
+ "performance": [
+  "M8.9 4.6 6.2 8.3h3.6L7.1 11.4"
+ ]
+}
+```
+
+The padlock body is a closed path that the 1.75 stroke fills solid. The beetle body is a closed ellipse plus a centre line that closes its hole. The beetle has four legs and two antennae: six legs merge at this width.
+
+## Package manager and OSV logos
+
+Official marks. Never redraw them. A finding on a manifest or lockfile shows its package manager logo (`ecosystem` in `crates/server/src/review.rs` maps file names). A finding whose body links to `https://osv.dev/` shows the OSV mark.
+
+- `npm`, `pnpm`, `yarn`, `bun`, `cargo` (the Rust mark), `pypi`, `go`, `rubygems`, `maven`, `nuget`: the simple-icons 15.0.0 path on its `0 0 24 24` canvas, shown at 16 px, filled with the simple-icons brand colour.
+- `bun`, `cargo`, and `nuget` are black or dark navy, so each has a white `-dark` twin. `logo` in `review.rs` selects it with `<picture>`, as for Codex. Add new twins to `DARK_TWINS` there.
+- `osv.svg`, `osv-dark.svg`: the first six shapes (the "OSV" letters) of `docs/images/osv_logo_light-full.svg` and `osv_logo_dark-full.svg` in google/osv.dev (Apache-2.0), with the viewBox cropped to them. Canvas 1130 × 412, shown at 44 × 16 px with `alt="OSV"`.
+- Composer has no logo: its simple-icons path is 40 kB and does not read at 16 px.
+
 ## Decisions
 
 - Baked hex colours, not `currentColor`: `<img>` cannot inherit text colour.
