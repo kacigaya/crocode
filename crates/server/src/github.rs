@@ -2,6 +2,7 @@
 //!
 //! Each review gets its own installation token, scoped to one repository with
 //! `contents: read` and `pull_requests: write`. Tokens stay in the worker.
+//! Only the API's apply command mints a `contents: write` token.
 
 use anyhow::{Context, Result, bail};
 use octocrab::Octocrab;
@@ -45,6 +46,17 @@ pub struct GitRef {
     pub sha: String,
     #[serde(rename = "ref")]
     pub name: String,
+    pub repo: Option<RepoId>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewComment {
+    pub body: String,
+    pub path: String,
+    pub line: Option<u32>,
+    pub start_line: Option<u32>,
+    pub side: Option<String>,
+    pub user: Option<User>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +145,25 @@ pub fn valid_repo_name(name: &str) -> bool {
     ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
 }
 
+/// Percent-encodes a repository file path for the contents API.
+fn content_path(path: &str) -> Result<String> {
+    if path
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        bail!("invalid file path {path:?}");
+    }
+    Ok(path
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect())
+}
+
 pub fn status_code(err: &octocrab::Error) -> Option<u16> {
     match err {
         octocrab::Error::GitHub { source, .. } => Some(source.status_code.as_u16()),
@@ -171,6 +202,28 @@ impl GitHub {
         repo_id: i64,
         repo: &str,
     ) -> Result<RepoClient> {
+        self.scoped_client(installation_id, repo_id, repo, "read")
+            .await
+    }
+
+    /// Like `repo_client`, but can push commits. Only applies a suggestion.
+    pub async fn write_client(
+        &self,
+        installation_id: i64,
+        repo_id: i64,
+        repo: &str,
+    ) -> Result<RepoClient> {
+        self.scoped_client(installation_id, repo_id, repo, "write")
+            .await
+    }
+
+    async fn scoped_client(
+        &self,
+        installation_id: i64,
+        repo_id: i64,
+        repo: &str,
+        contents: &str,
+    ) -> Result<RepoClient> {
         if !valid_repo_name(repo) {
             bail!("invalid repository name {repo:?}");
         }
@@ -179,7 +232,7 @@ impl GitHub {
                 installation_id,
                 json!({
                     "repository_ids": [repo_id],
-                    "permissions": { "contents": "read", "pull_requests": "write" }
+                    "permissions": { "contents": contents, "pull_requests": "write" }
                 }),
             )
             .await?;
@@ -295,16 +348,22 @@ impl RepoClient {
 
     /// Reads a text file at a commit. Returns `None` when it does not exist.
     pub async fn file_text(&self, path: &str, sha: &str) -> Result<Option<String>> {
+        Ok(self.file(path, sha).await?.map(|(text, _)| text))
+    }
+
+    /// Text and blob SHA of a file at a ref. Returns `None` when it does not exist.
+    pub async fn file(&self, path: &str, git_ref: &str) -> Result<Option<(String, String)>> {
         #[derive(Deserialize)]
         struct Content {
             content: Option<String>,
             encoding: Option<String>,
+            sha: String,
         }
         let result: Result<Content, _> = self
             .client
             .get(
-                format!("/repos/{}/contents/{path}", self.repo),
-                Some(&[("ref", sha)]),
+                format!("/repos/{}/contents/{}", self.repo, content_path(path)?),
+                Some(&[("ref", git_ref)]),
             )
             .await;
         let content = match result {
@@ -324,7 +383,86 @@ impl RepoClient {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(raw)
             .context("decode file content")?;
-        Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
+        let text = String::from_utf8(bytes).context("file is not UTF-8")?;
+        Ok(Some((text, content.sha)))
+    }
+
+    /// Commits new file content on `branch` when the file is still at blob
+    /// `sha`. Returns the new commit SHA.
+    pub async fn put_file(
+        &self,
+        path: &str,
+        branch: &str,
+        sha: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Commit {
+            sha: String,
+        }
+        #[derive(Deserialize)]
+        struct Put {
+            commit: Commit,
+        }
+        use base64::Engine;
+        let encoded = content_path(path)?;
+        let put: Put = self
+            .client
+            .put(
+                format!("/repos/{}/contents/{encoded}", self.repo),
+                Some(&json!({
+                    "message": message,
+                    "content": base64::engine::general_purpose::STANDARD.encode(text),
+                    "sha": sha,
+                    "branch": branch,
+                })),
+            )
+            .await?;
+        Ok(put.commit.sha)
+    }
+
+    pub async fn review_comment(&self, id: i64) -> Result<ReviewComment> {
+        Ok(self
+            .client
+            .get(
+                format!("/repos/{}/pulls/comments/{id}", self.repo),
+                None::<&()>,
+            )
+            .await?)
+    }
+
+    pub async fn reply(&self, number: i64, comment_id: i64, body: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .client
+            .post(
+                format!(
+                    "/repos/{}/pulls/{number}/comments/{comment_id}/replies",
+                    self.repo
+                ),
+                Some(&json!({ "body": body })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// True when `login` can push to the repository.
+    pub async fn can_push(&self, login: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Permission {
+            permission: String,
+        }
+        if !valid_repo_name(&format!("{login}/x")) {
+            return Ok(false);
+        }
+        let p: Permission = self
+            .client
+            .get(
+                format!("/repos/{}/collaborators/{login}/permission", self.repo),
+                None::<&()>,
+            )
+            .await?;
+        Ok(matches!(p.permission.as_str(), "admin" | "write"))
     }
 
     pub async fn create_review(&self, number: i64, review: &NewReview) -> octocrab::Result<i64> {
@@ -605,6 +743,15 @@ mod tests {
             "a/",
         ] {
             assert!(!valid_repo_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn content_paths() {
+        assert_eq!(content_path("src/a b#?.rs").unwrap(), "src/a%20b%23%3F.rs");
+        assert_eq!(content_path(".github/x.yml").unwrap(), ".github/x.yml");
+        for bad in ["", "/a", "a/", "a//b", "a/../b", "./a"] {
+            assert!(content_path(bad).is_err(), "{bad}");
         }
     }
 

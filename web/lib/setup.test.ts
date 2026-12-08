@@ -51,14 +51,18 @@ describe("manifest", () => {
       "https://cc.example.com/api/auth/callback/github",
     ]);
     expect(manifest.default_permissions).toEqual({
-      contents: "read",
+      contents: "write",
       pull_requests: "write",
       issues: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",
     });
-    expect(manifest.default_events).toEqual(["pull_request", "issue_comment"]);
+    expect(manifest.default_events).toEqual([
+      "pull_request",
+      "issue_comment",
+      "pull_request_review_comment",
+    ]);
   });
   test("targets the personal or organization form", () => {
     expect(manifestTarget("https://github.com", "", "s")).toBe(

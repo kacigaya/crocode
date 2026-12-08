@@ -140,7 +140,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
           <li>Set the OAuth callback to <code>https://YOUR_HOST/api/auth/callback/github</code>. Use your actual host.</li>
           <li>Enable the webhook at <code>https://YOUR_HOST/webhooks/github</code>. Keep SSL verification enabled.</li>
           <li>Generate a webhook secret with <code>openssl rand -hex 32</code>. Save it in GitHub and as <code>GITHUB_WEBHOOK_SECRET</code> in the backend environment.</li>
-          <li>Set the permissions below. Subscribe to <strong>Pull request</strong> and <strong>Issue comment</strong> events. GitHub sends installation events by default.</li>
+          <li>Set the permissions below. Subscribe to <strong>Pull request</strong>, <strong>Issue comment</strong>, and <strong>Pull request review comment</strong> events. GitHub sends installation events by default.</li>
           <li>Create the app. Save its numeric App ID as <code>GITHUB_APP_ID</code>. Generate a private key.</li>
           <li>Install the app on selected repositories.</li>
         </ol>
@@ -149,7 +149,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
     {
       id: "permissions", title: "Required permissions",
       content: <Table headings={["Permission", "Access", "Purpose"]} rows={[
-        ["Repository contents", "Read-only", "Read code and base-commit config."],
+        ["Repository contents", "Read and write", "Read code and base-commit config. Commit suggestions on request."],
         ["Pull requests", "Read and write", "Read diffs and publish COMMENT reviews."],
         ["Issues", "Read-only", "Receive pull request comment events for review requests."],
         ["Dependabot alerts", "Read-only", "Read open dependency alerts in the dashboard."],
@@ -231,6 +231,13 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         </ol>
         <p>Only repository owners, organization members, and collaborators can trigger a review by mention. CroCode ignores comments from bots, edited comments, and mentions in quoted lines.</p>
         <p>A requested review covers the current head commit. It runs on drafts even when <code>review_drafts</code> is false. A repeat request for a reviewed commit posts a new review with only new findings.</p>
+      </>,
+    },
+    {
+      id: "apply-suggestion", title: "Apply a suggestion",
+      content: <>
+        <p>To commit a suggested change, reply to its review comment with a line that is only <code>@my-crocode-app apply</code>. CroCode commits the change to the pull request branch as its bot account, with a <code>Co-authored-by:</code> trailer for you. It then replies with the commit or the reason it did not apply.</p>
+        <p>Only users with write access can apply a suggestion. CroCode does not push to forks, outdated comments, or files that changed since the comment. Branch protection still applies. The App needs Contents read and write access and Pull request review comment events. GitHub&apos;s own <strong>Commit suggestion</strong> button still works and makes you the author.</p>
       </>,
     },
   ],
@@ -443,7 +450,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "credentials", title: "Credentials and checkout",
       content: <>
         <p>The API checks webhook HMAC SHA-256 before parsing or recording an event. The worker creates a token scoped to one repository. Git receives it through environment config, not a URL or command argument.</p>
-        <p>Only repository owners, organization members, and collaborators can request a review by mention. CroCode uses the comment text only to find the mention. The text never reaches the agent, the prompt, the logs, or the database. The App needs read-only Issues access to receive comments. The worker token still requests only Contents read and Pull requests write.</p>
+        <p>Only repository owners, organization members, and collaborators can request a review by mention. CroCode uses the comment text only to find the mention. The text never reaches the agent, the prompt, the logs, or the database. The App needs read-only Issues access to receive comments. The worker token still requests only Contents read and Pull requests write. A reply of <code>@slug apply</code> from a user with write access makes the API mint a one-repository Contents write token to commit that suggestion. It never reaches an agent.</p>
         <p>The worker removes <code>.git</code> before starting the agent. It does not fetch submodules. Repository symlinks become plain text files. The sandbox receives no GitHub token, App key, Docker socket, or dashboard secret.</p>
         <p>The worker redacts known passed secrets of at least eight bytes before storage. This covers exact strings. It does not cover encoded, split, transformed, or unknown secrets.</p>
       </>,

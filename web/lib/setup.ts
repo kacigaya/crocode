@@ -64,14 +64,18 @@ export function buildManifest(origin: string, name: string) {
     setup_url: `${origin}/installations`,
     public: false,
     default_permissions: {
-      contents: "read",
+      contents: "write",
       pull_requests: "write",
       issues: "read",
       vulnerability_alerts: "read",
       metadata: "read",
       members: "read",
     },
-    default_events: ["pull_request", "issue_comment"],
+    default_events: [
+      "pull_request",
+      "issue_comment",
+      "pull_request_review_comment",
+    ],
   };
 }
 

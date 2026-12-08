@@ -56,7 +56,7 @@ These steps follow the official [app registration guide](https://docs.github.com
 
    | Repository permission | Access | Purpose |
    | --- | --- | --- |
-   | Contents | Read-only | Read code and base-commit config. Fetch PR heads. |
+   | Contents | Read and write | Read code and base-commit config. Fetch PR heads. Commit suggestions on request. |
    | Pull requests | Read and write | Read diffs. Create `COMMENT` reviews. |
    | Issues | Read-only | Receive pull request comment events for review requests. |
    | Dependabot alerts | Read-only | Read open dependency alerts for the dashboard. |
@@ -67,11 +67,11 @@ These steps follow the official [app registration guide](https://docs.github.com
    The worker's repository token does not request it.
    A failed admin check denies settings changes.
 
-9. Subscribe to **Pull request** and **Issue comment** events.
+9. Subscribe to **Pull request**, **Issue comment**, and **Pull request review comment** events.
    CroCode also handles **Installation** and **Installation repositories** events.
    GitHub sends those installation events to apps by default.
    See the [event reference](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation).
-   No Push or Workflow permission is needed.
+   No Workflow permission is needed.
 
 10. Choose **Only on this account** for a private app, or **Any account** for a shared app.
     Create the app.
@@ -116,6 +116,15 @@ Apps created earlier need these changes.
 The dashboard installation page shows a notice with links to both pages while access is missing.
 
 See [request a review](configuration.md#request-a-review).
+
+## Enable suggestion commits on an existing App
+
+1. Open the GitHub App settings.
+2. Under **Permissions & events**, set repository **Contents** to **Read and write**.
+3. Subscribe to **Pull request review comment** events and save the change.
+4. Approve the new permission for each installation on GitHub.
+
+See [apply a suggestion](configuration.md#apply-a-suggestion).
 
 ## Enable the vulnerability panel on an existing App
 

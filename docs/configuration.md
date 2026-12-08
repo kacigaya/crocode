@@ -354,6 +354,20 @@ A request for a commit that already has a finished review queues it again.
 CroCode then posts a new review with only the findings that it did not post before.
 A request while the review is queued or running changes nothing.
 
+## Apply a suggestion
+
+To commit a CroCode suggested change, reply to its review comment with a line that is only `@my-crocode-app apply`.
+Use the app slug. `@my-crocode-app[bot] apply` also works.
+CroCode commits the change to the pull request branch as its bot account.
+The commit message has a `Co-authored-by:` trailer for the user who replied.
+CroCode then replies in the thread with the commit or the reason it did not apply.
+
+Only users with write access to the repository can apply a suggestion.
+CroCode does not push to forks, outdated comments, or files that changed since the comment.
+Branch protection still applies.
+The GitHub App needs **Contents: Read and write** and **Pull request review comment** events.
+GitHub's own **Commit suggestion** button still works and makes the user the author.
+
 ## Fixed worker behavior
 
 The queue allows three attempts.
