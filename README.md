@@ -80,6 +80,7 @@ flowchart LR
 
 A new push cancels the old review. A commit that already has a review is not reviewed again.
 To review a commit again, or to review a draft, mention the bot in a pull request comment or click **Request review** in the dashboard. See [request a review](docs/configuration.md#request-a-review).
+To commit a suggested change, reply `@<slug> apply` to its comment. See [apply a suggestion](docs/configuration.md#apply-a-suggestion).
 
 ## Dashboard
 

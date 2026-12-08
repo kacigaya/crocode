@@ -384,7 +384,14 @@ pub async fn execute(
             repo: &gh.repo,
             head_sha: &job.head_sha,
         };
-        let review_id = publish(&gh, number, &report, &new).await?;
+        let review_id = publish(
+            &gh,
+            number,
+            &report,
+            &new,
+            settings.github_app_slug.as_deref(),
+        )
+        .await?;
         let fingerprints: Vec<&str> = new.iter().map(|f| f.fingerprint.as_str()).collect();
         db::mark_published(&state.db, job.id, review_id, &fingerprints).await?;
     }
@@ -614,6 +621,7 @@ async fn publish(
     number: i64,
     report: &Report<'_>,
     findings: &[Finding],
+    slug: Option<&str>,
 ) -> anyhow::Result<i64> {
     let comments: Vec<NewComment> = findings
         .iter()
@@ -624,7 +632,7 @@ async fn publish(
             side: "RIGHT",
             start_line: f.start_line,
             start_side: f.start_line.map(|_| "RIGHT"),
-            body: comment_body(f),
+            body: comment_body(f, slug),
         })
         .collect();
     let mut review = NewReview {
@@ -745,9 +753,14 @@ fn fence(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-pub fn comment_body(f: &Finding) -> String {
+pub fn comment_body(f: &Finding, slug: Option<&str>) -> String {
     let mut body = finding_markdown(f, None);
     if let Some(suggestion) = &f.suggestion {
+        if let Some(slug) = slug {
+            body.push_str(&format!(
+                "\n\n<sub>Reply `@{slug} apply` to commit this suggestion.</sub>"
+            ));
+        }
         let fence = fence(suggestion);
         body.push_str(&format!(
             "\n\n{fence}suggestion\n{}\n{fence}",
@@ -755,6 +768,38 @@ pub fn comment_body(f: &Finding) -> String {
         ));
     }
     body
+}
+
+/// Lines of the suggestion block that ends a `comment_body`. An empty list
+/// deletes the commented lines.
+pub fn parse_suggestion(body: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = body.lines().collect();
+    let close = *lines.last()?;
+    if close.len() < 3 || !close.bytes().all(|b| b == b'`') {
+        return None;
+    }
+    let open = format!("{close}suggestion");
+    let start = lines.iter().rposition(|l| *l == open)?;
+    Some(lines[start + 1..lines.len() - 1].to_vec())
+}
+
+/// Replaces lines `start..=end` (1-based) of `text` with `new`, keeping the
+/// file's line endings.
+pub fn replace_lines(text: &str, start: usize, end: usize, new: &[&str]) -> Option<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if start == 0 || end < start || end > lines.len() {
+        return None;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let last = lines[end - 1];
+    let ending = if last.ends_with('\n') { newline } else { "" };
+    let mut out: String = lines[..start - 1].concat();
+    if !new.is_empty() {
+        out.push_str(&new.join(newline));
+        out.push_str(ending);
+    }
+    out.push_str(&lines[end..].concat());
+    Some(out)
 }
 
 pub struct Report<'a> {
@@ -1193,7 +1238,7 @@ mod tests {
 
     #[test]
     fn suggestion_fence_outlasts_content() {
-        let body = comment_body(&finding(true, Some("let s = \"```\";")));
+        let body = comment_body(&finding(true, Some("let s = \"```\";")), None);
         assert!(body.contains("\n````suggestion\nlet s = \"```\";\n````"));
         assert!(body.starts_with(&format!(
             "{} **High** · security\n\n**SQL built from input**",
@@ -1202,11 +1247,47 @@ mod tests {
     }
 
     #[test]
+    fn suggestion_round_trips() {
+        let body = comment_body(
+            &finding(true, Some("let s = \"```\";\n  x\n")),
+            Some("crocode-bot"),
+        );
+        assert_eq!(
+            parse_suggestion(&body).unwrap(),
+            ["let s = \"```\";", "  x"]
+        );
+        assert_eq!(
+            parse_suggestion("x\n```suggestion\n```").unwrap(),
+            Vec::<&str>::new()
+        );
+        assert!(body.contains("Reply `@crocode-bot apply` to commit"));
+        assert!(parse_suggestion(&comment_body(&finding(true, None), None)).is_none());
+        assert!(parse_suggestion("```suggestion\nx\n```\nafter").is_none());
+    }
+
+    #[test]
+    fn replaces_lines() {
+        assert_eq!(
+            replace_lines("a\nb\nc\n", 2, 2, &["x", "y"]).unwrap(),
+            "a\nx\ny\nc\n"
+        );
+        assert_eq!(
+            replace_lines("a\r\nb\r\nc", 2, 3, &["x"]).unwrap(),
+            "a\r\nx"
+        );
+        assert_eq!(replace_lines("a\nb\nc\n", 1, 2, &[]).unwrap(), "c\n");
+        assert_eq!(replace_lines("a\n", 1, 1, &[""]).unwrap(), "\n");
+        assert!(replace_lines("a\n", 1, 2, &["x"]).is_none());
+        assert!(replace_lines("a\n", 0, 1, &["x"]).is_none());
+        assert!(replace_lines("a\nb\n", 2, 1, &["x"]).is_none());
+    }
+
+    #[test]
     fn finding_comment_shows_a_confidence_bar_and_reason() {
         let mut f = finding(true, None);
         f.body = "Use bind parameters.\n\n**Confidence:** 45/100 (agent estimate). Traced caller."
             .into();
-        let body = comment_body(&f);
+        let body = comment_body(&f, None);
         assert!(body.contains(&format!(
             "security · {} **45**/100 confidence\n\n**SQL built from input**",
             confidence_bar(45)
@@ -1215,7 +1296,7 @@ mod tests {
         assert!(!body.contains("**Confidence:**"));
 
         f.body = "Use bind parameters.\n\n**Confidence:** Not reported.".into();
-        let body = comment_body(&f);
+        let body = comment_body(&f, None);
         assert!(!body.contains("confidence-"));
         assert!(body.ends_with("Use bind parameters.\n\n**Confidence:** Not reported."));
     }

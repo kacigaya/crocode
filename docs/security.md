@@ -82,6 +82,14 @@ CroCode uses the comment text only to find the mention.
 The text never reaches the agent, the prompt, the logs, or the database.
 To receive these comments, the GitHub App needs read-only **Issues** access.
 The worker's repository token still requests only Contents read and Pull requests write.
+
+A reply of `@<slug> apply` on a CroCode suggestion commits that suggestion to the pull request branch.
+The API checks that the user has write access to the repository through GitHub, not only the comment's author association.
+Only then does it mint a token scoped to one repository with Contents write and Pull requests write.
+It applies only a suggestion block from a comment by the CroCode bot, at the line range GitHub reports for the current head.
+The commit uses the file's blob SHA, so it fails when the file changed after CroCode read it.
+CroCode does not push to forks. Branch protection still applies.
+No agent runs, and the token never leaves the API process.
 The dashboard API asks GitHub which installations a user can access.
 Its 60-second cache keeps token hashes, not raw user tokens.
 The API does not store user tokens in Postgres.

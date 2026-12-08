@@ -649,12 +649,16 @@ async fn request_review(
 }
 
 const REQUIRED_PERMISSIONS: [(&str, &str); 4] = [
-    ("contents", "read"),
+    ("contents", "write"),
     ("metadata", "read"),
     ("pull_requests", "write"),
     ("issues", "read"),
 ];
-const REQUIRED_EVENTS: [&str; 2] = ["pull_request", "issue_comment"];
+const REQUIRED_EVENTS: [&str; 3] = [
+    "pull_request",
+    "issue_comment",
+    "pull_request_review_comment",
+];
 
 fn missing_grants(grants: &github::Grants) -> Vec<String> {
     let rank = |level: &str| ["read", "write", "admin"].iter().position(|l| *l == level);
@@ -876,7 +880,12 @@ mod tests {
                 ("issues", "read"),
                 ("members", "read"),
             ],
-            &["pull_request", "issue_comment", "push"],
+            &[
+                "pull_request",
+                "issue_comment",
+                "pull_request_review_comment",
+                "push",
+            ],
         );
         assert!(missing_grants(&full).is_empty());
         let old = grants(
@@ -890,11 +899,13 @@ mod tests {
         assert_eq!(
             missing_grants(&old),
             [
+                "contents: write",
                 "pull_requests: write",
                 "issues: read",
-                "issue_comment events"
+                "issue_comment events",
+                "pull_request_review_comment events"
             ]
         );
-        assert_eq!(missing_grants(&github::Grants::default()).len(), 6);
+        assert_eq!(missing_grants(&github::Grants::default()).len(), 7);
     }
 }

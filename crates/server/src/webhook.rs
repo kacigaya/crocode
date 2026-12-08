@@ -14,7 +14,8 @@ use tracing::{info, warn};
 
 use crate::AppState;
 use crate::db;
-use crate::github::valid_repo_name;
+use crate::github::{RepoClient, status_code, valid_repo_name};
+use crate::review::{parse_suggestion, replace_lines};
 
 /// GitHub caps webhook payloads at 25 MB.
 pub const MAX_BODY: usize = 25 * 1024 * 1024;
@@ -118,6 +119,36 @@ struct IssueCommentEvent {
     comment: Comment,
 }
 
+#[derive(Deserialize)]
+struct Author {
+    id: i64,
+    login: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct ReviewComment {
+    body: String,
+    in_reply_to_id: Option<i64>,
+    user: Author,
+    author_association: String,
+}
+
+#[derive(Deserialize)]
+struct PullNumber {
+    number: i64,
+}
+
+#[derive(Deserialize)]
+struct ReviewCommentEvent {
+    action: String,
+    installation: Option<InstallationRef>,
+    repository: Repository,
+    pull_request: PullNumber,
+    comment: ReviewComment,
+}
+
 pub async fn handle(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -154,6 +185,7 @@ pub async fn handle(
         "installation_repositories" => on_installation_repositories(&state, &body).await,
         "pull_request" => on_pull_request(&state, &body).await,
         "issue_comment" => on_issue_comment(&state, &body).await,
+        "pull_request_review_comment" => on_review_comment(&state, &body).await,
         _ => Ok("ignored"),
     };
     match result {
@@ -341,6 +373,132 @@ async fn on_issue_comment(state: &AppState, body: &[u8]) -> anyhow::Result<&'sta
     .await
 }
 
+async fn on_review_comment(state: &AppState, body: &[u8]) -> anyhow::Result<&'static str> {
+    let e: ReviewCommentEvent = serde_json::from_slice(body)?;
+    if e.action != "created" {
+        return Ok("ignored action");
+    }
+    let Some(slug) = &state.settings.github_app_slug else {
+        return Ok("ignored: no app slug");
+    };
+    let Some(installation) = &e.installation else {
+        return Ok("no installation");
+    };
+    if !valid_repo_name(&e.repository.full_name) {
+        anyhow::bail!("bad repository name");
+    }
+    let Some(thread) = e.comment.in_reply_to_id else {
+        return Ok("ignored: not a reply");
+    };
+    if e.comment.user.kind == "Bot" {
+        return Ok("ignored: bot comment");
+    }
+    if !matches!(
+        e.comment.author_association.as_str(),
+        "OWNER" | "MEMBER" | "COLLABORATOR"
+    ) {
+        return Ok("ignored: not a collaborator");
+    }
+    if !apply_command(&e.comment.body, slug) {
+        return Ok("ignored: no command");
+    }
+    if !installation_enabled(state, installation, &e.repository).await? {
+        return Ok("installation disabled");
+    }
+    let number = e.pull_request.number;
+    let (repo_id, repo) = (e.repository.id, e.repository.full_name.as_str());
+    let gh = match state
+        .github
+        .write_client(installation.id, repo_id, repo)
+        .await
+    {
+        Ok(gh) => gh,
+        Err(err) => {
+            warn!(error = %err, "create write token");
+            let gh = state
+                .github
+                .repo_client(installation.id, repo_id, repo)
+                .await?;
+            let message = "CroCode cannot push to this repository. \
+                Give the GitHub App **Contents: Read and write** access and approve it for this installation.";
+            gh.reply(number, thread, message).await?;
+            return Ok("apply: no contents write");
+        }
+    };
+    let message = apply_suggestion(&gh, slug, number, thread, &e.comment.user).await?;
+    gh.reply(number, thread, &message).await?;
+    Ok("suggestion handled")
+}
+
+/// Commits the suggestion in CroCode comment `thread` to the pull request
+/// branch. Returns the reply for the thread.
+async fn apply_suggestion(
+    gh: &RepoClient,
+    slug: &str,
+    number: i64,
+    thread: i64,
+    user: &Author,
+) -> anyhow::Result<String> {
+    if !gh.can_push(&user.login).await? {
+        return Ok("Only users with write access can apply suggestions.".into());
+    }
+    let pull = gh.pull(number).await?;
+    if pull.state != "open" {
+        return Ok("The pull request is closed.".into());
+    }
+    let same_repo = |r: &Option<crate::github::RepoId>| r.as_ref().map(|r| r.id);
+    if same_repo(&pull.head.repo).is_none()
+        || same_repo(&pull.head.repo) != same_repo(&pull.base.repo)
+    {
+        return Ok("CroCode cannot push to a fork. Apply the suggestion on GitHub instead.".into());
+    }
+    let comment = gh.review_comment(thread).await?;
+    let bot = format!("{slug}[bot]");
+    if !comment
+        .user
+        .is_some_and(|u| u.login.eq_ignore_ascii_case(&bot))
+    {
+        return Ok(format!("Reply to a suggestion from @{bot} to apply it."));
+    }
+    let Some(new) = parse_suggestion(&comment.body) else {
+        return Ok("This comment has no suggested change.".into());
+    };
+    let (Some(end), Some("RIGHT")) = (comment.line, comment.side.as_deref()) else {
+        return Ok("This comment is outdated. Request a new review.".into());
+    };
+    let start = comment.start_line.unwrap_or(end);
+    let Some((text, blob)) = gh.file(&comment.path, &pull.head.sha).await? else {
+        return Ok("The file no longer exists.".into());
+    };
+    let Some(updated) = replace_lines(&text, start as usize, end as usize, &new) else {
+        return Ok("The commented lines are no longer in the file.".into());
+    };
+    if updated == text {
+        return Ok("The file already contains this change.".into());
+    }
+    let message = format!(
+        "Apply suggestion from code review\n\nCo-authored-by: {login} <{id}+{login}@users.noreply.github.com>",
+        login = user.login,
+        id = user.id,
+    );
+    match gh
+        .put_file(&comment.path, &pull.head.name, &blob, &updated, &message)
+        .await
+    {
+        Ok(sha) => Ok(format!("Applied in {sha}.")),
+        Err(err) => match err.downcast_ref::<octocrab::Error>().and_then(status_code) {
+            Some(409) => Ok("The file changed. Try again on the latest commit.".into()),
+            Some(code) => {
+                warn!(error = %err, "commit suggestion");
+                Ok(format!(
+                    "GitHub refused the commit (HTTP {code}). The branch may be protected."
+                ))
+            }
+            None => Err(err),
+        },
+    }
+}
+
 async fn installation_enabled(
     state: &AppState,
     installation: &InstallationRef,
@@ -385,6 +543,17 @@ fn mentions(body: &str, slug: &str) -> bool {
                         .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_')
             })
         })
+}
+
+/// A line that is only `@slug apply`, outside quotes.
+fn apply_command(body: &str, slug: &str) -> bool {
+    let slug = slug.to_ascii_lowercase();
+    let commands = [format!("@{slug} apply"), format!("@{slug}[bot] apply")];
+    !slug.is_empty()
+        && body
+            .lines()
+            .map(|line| line.trim().to_ascii_lowercase())
+            .any(|line| commands.contains(&line))
 }
 
 #[cfg(test)]
@@ -437,6 +606,25 @@ mod tests {
             assert!(!mentions(body, slug), "{body}");
         }
         assert!(!mentions("@ hello", ""));
+    }
+
+    #[test]
+    fn apply_command_matching() {
+        let slug = "crocode-bot";
+        for body in ["@crocode-bot apply", "thanks\n  @CroCode-Bot[bot] Apply  "] {
+            assert!(apply_command(body, slug), "{body}");
+        }
+        for body in [
+            "",
+            "@crocode-bot",
+            "@crocode-bot apply now",
+            "please @crocode-bot apply",
+            "> @crocode-bot apply",
+            "@crocode-bot2 apply",
+        ] {
+            assert!(!apply_command(body, slug), "{body}");
+        }
+        assert!(!apply_command("@ apply", ""));
     }
 
     // Matches the documented example in GitHub's "Validating webhook deliveries".
