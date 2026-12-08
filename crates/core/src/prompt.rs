@@ -134,7 +134,7 @@ Keep findings within the reviewed diff. OSV access does not permit running repos
 A dependency advisory is a finding when the exact resolved version is inside the affected range. That is the evidence: the named-input rule for `critical` and `high` and the step 8 rule for unconfirmed defects do not apply to it. Say in `body` whether the repository calls the affected function, when the advisory names one.
 Set `severity` from the advisory's own rating: CRITICAL, HIGH, MODERATE as `medium`, LOW. With no rating, use `medium` and say so. Copy the CVSS vector from the advisory into `body` unchanged. Do not compute or state a numeric CVSS score.
 `title`: \"<package> <version> is affected by <CVE ID, else OSV ID>\".
-Anchor at the manifest line that sets the version. Give a `suggestion` only for a one-line manifest change to a fixed version that the advisory names, in the same major version. Otherwise use null.
+Anchor at the manifest line that sets the version when that line is in the diff. Otherwise anchor at a changed line in a file in the diff and name the file that sets the version in `body`. If no file in the diff is related, name the package, version, and advisory in `summary` instead. Give a `suggestion` only for a one-line manifest change to a fixed version that the advisory names, in the same major version. Otherwise use null.
 
 # Findings
 
