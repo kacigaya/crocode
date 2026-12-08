@@ -545,15 +545,23 @@ fn mentions(body: &str, slug: &str) -> bool {
         })
 }
 
-/// A line that is only `@slug apply`, outside quotes.
+/// A line that is only `@slug apply`, outside code blocks.
 fn apply_command(body: &str, slug: &str) -> bool {
     let slug = slug.to_ascii_lowercase();
     let commands = [format!("@{slug} apply"), format!("@{slug}[bot] apply")];
+    let mut fenced = false;
     !slug.is_empty()
-        && body
-            .lines()
-            .map(|line| line.trim().to_ascii_lowercase())
-            .any(|line| commands.contains(&line))
+        && body.lines().any(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                fenced = !fenced;
+                return false;
+            }
+            !fenced
+                && !line.starts_with("    ")
+                && !line.starts_with('\t')
+                && commands.contains(&trimmed.to_ascii_lowercase())
+        })
 }
 
 #[cfg(test)]
@@ -611,7 +619,11 @@ mod tests {
     #[test]
     fn apply_command_matching() {
         let slug = "crocode-bot";
-        for body in ["@crocode-bot apply", "thanks\n  @CroCode-Bot[bot] Apply  "] {
+        for body in [
+            "@crocode-bot apply",
+            "thanks\n  @CroCode-Bot[bot] Apply  ",
+            "```\nx\n```\n@crocode-bot apply",
+        ] {
             assert!(apply_command(body, slug), "{body}");
         }
         for body in [
@@ -621,6 +633,10 @@ mod tests {
             "please @crocode-bot apply",
             "> @crocode-bot apply",
             "@crocode-bot2 apply",
+            "```\n@crocode-bot apply\n```",
+            "~~~\n@crocode-bot apply",
+            "    @crocode-bot apply",
+            "\t@crocode-bot apply",
         ] {
             assert!(!apply_command(body, slug), "{body}");
         }
