@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use crocode_core::config::{CONFIG_PATH, RepoConfig};
 use crocode_core::diff::FileDiff;
-use crocode_core::finding::{self, Finding, Severity, ValidationOptions};
+use crocode_core::finding::{self, Category, Finding, Severity, ValidationOptions};
 use crocode_core::prompt::{self, PromptFile};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -677,7 +677,49 @@ const STATUS_ICONS: [(&str, &str); 8] = [
 ];
 
 fn icon(name: &str) -> String {
-    format!(r#"<img src="{ICON_BASE}/{name}.svg" width="16" height="16" align="absmiddle" alt="">"#)
+    image(name, 16, "")
+}
+
+fn image(name: &str, width: u8, alt: &str) -> String {
+    format!(
+        r#"<img src="{ICON_BASE}/{name}.svg" width="{width}" height="16" align="absmiddle" alt="{alt}">"#
+    )
+}
+
+/// Marks that have a white `-dark` twin for GitHub's dark theme.
+const DARK_TWINS: [&str; 5] = ["codex", "bun", "cargo", "nuget", "osv"];
+
+fn logo(name: &str, width: u8, alt: &str) -> String {
+    let img = image(name, width, alt);
+    if DARK_TWINS.contains(&name) {
+        format!(
+            r#"<picture><source media="(prefers-color-scheme: dark)" srcset="{ICON_BASE}/{name}-dark.svg">{img}</picture>"#
+        )
+    } else {
+        img
+    }
+}
+
+/// Package manager of a manifest or lockfile path: logo file name and label.
+fn ecosystem(path: &str) -> Option<(&'static str, &'static str)> {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    Some(match file {
+        "package.json" | "package-lock.json" | "npm-shrinkwrap.json" => ("npm", "npm"),
+        "pnpm-lock.yaml" => ("pnpm", "pnpm"),
+        "yarn.lock" => ("yarn", "Yarn"),
+        "bun.lock" | "bun.lockb" => ("bun", "Bun"),
+        "Cargo.toml" | "Cargo.lock" => ("cargo", "Cargo"),
+        "pyproject.toml" | "poetry.lock" | "uv.lock" | "Pipfile" | "Pipfile.lock" => {
+            ("pypi", "PyPI")
+        }
+        "go.mod" | "go.sum" => ("go", "Go"),
+        "Gemfile" | "Gemfile.lock" => ("rubygems", "RubyGems"),
+        "pom.xml" => ("maven", "Maven"),
+        "packages.lock.json" => ("nuget", "NuGet"),
+        _ if file.starts_with("requirements") && file.ends_with(".txt") => ("pypi", "PyPI"),
+        _ if file.ends_with(".csproj") => ("nuget", "NuGet"),
+        _ => return None,
+    })
 }
 
 fn confidence_bar(score: u8) -> String {
@@ -702,11 +744,20 @@ fn finding_markdown(f: &Finding, link: Option<&str>) -> String {
     };
     let parsed = confidence.as_deref().and_then(parse_confidence);
     let mut out = format!(
-        "{} **{}** · {}",
+        "{} **{}** · ",
         icon(f.severity.as_str()),
-        severity_word(f.severity),
-        f.category.as_str()
+        severity_word(f.severity)
     );
+    if f.category != Category::Other {
+        out.push_str(&format!("{} ", icon(f.category.as_str())));
+    }
+    out.push_str(f.category.as_str());
+    if let Some((name, label)) = ecosystem(&f.path) {
+        out.push_str(&format!(" · {} {label}", logo(name, 16, "")));
+    }
+    if text.contains("https://osv.dev/") {
+        out.push_str(&format!(" · {}", logo("osv", 44, "OSV")));
+    }
     if let Some((score, _)) = parsed {
         out.push_str(&format!(
             " · {} **{score}**/100 confidence",
@@ -727,14 +778,7 @@ fn finding_markdown(f: &Finding, link: Option<&str>) -> String {
 }
 
 fn agent_logo(agent: Agent) -> String {
-    let logo = icon(agent.name());
-    if agent == Agent::Codex {
-        format!(
-            r#"<picture><source media="(prefers-color-scheme: dark)" srcset="{ICON_BASE}/codex-dark.svg">{logo}</picture>"#
-        )
-    } else {
-        logo
-    }
+    logo(agent.name(), 16, "")
 }
 
 fn severity_word(s: Severity) -> &'static str {
@@ -1127,7 +1171,6 @@ async fn git(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crocode_core::finding::Category;
 
     fn finding(inline: bool, suggestion: Option<&str>) -> Finding {
         Finding {
@@ -1241,9 +1284,33 @@ mod tests {
         let body = comment_body(&finding(true, Some("let s = \"```\";")), None);
         assert!(body.contains("\n````suggestion\nlet s = \"```\";\n````"));
         assert!(body.starts_with(&format!(
-            "{} **High** · security\n\n**SQL built from input**",
-            icon("high")
+            "{} **High** · {} security\n\n**SQL built from input**",
+            icon("high"),
+            icon("security")
         )));
+    }
+
+    #[test]
+    fn finding_header_shows_package_manager_and_osv_marks() {
+        let mut f = finding(true, None);
+        f.path = "web/package.json".into();
+        f.category = Category::Other;
+        f.body = "See https://osv.dev/vulnerability/GHSA-x.".into();
+        let head = comment_body(&f, None);
+        let head = head.lines().next().unwrap();
+        assert!(head.contains(&format!("· other · {} npm · <picture>", icon("npm"))));
+        assert!(head.contains("osv-dark.svg") && head.contains(r#"width="44""#));
+        assert!(head.contains(r#"alt="OSV""#));
+
+        assert_eq!(ecosystem("Cargo.lock"), Some(("cargo", "Cargo")));
+        assert_eq!(
+            ecosystem("api/requirements-dev.txt"),
+            Some(("pypi", "PyPI"))
+        );
+        assert_eq!(ecosystem("src/package.json.rs"), None);
+        for name in DARK_TWINS {
+            assert!(logo(name, 16, "").contains(&format!("{name}-dark.svg")));
+        }
     }
 
     #[test]
