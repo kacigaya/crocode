@@ -495,8 +495,7 @@ pub struct Verdict {
     emoji: &'static str,
     icon: &'static str,
     label: &'static str,
-    recommendation: &'static str,
-    gaps: Vec<String>,
+    recommendation: String,
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -532,24 +531,24 @@ fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -
             count(review.dropped, "agent finding")
         ));
     }
+    let manual = format!("Review these gaps manually: {}.", gaps.join("; "));
     let (emoji, icon, label, recommendation) = match review.findings.first() {
         Some(top) => (
             "🟠",
             top.severity.as_str(),
             "Findings to resolve",
-            "Resolve the reported findings before merge.",
+            if gaps.is_empty() {
+                "Resolve the reported findings before merge.".to_owned()
+            } else {
+                format!("Resolve the reported findings before merge. {manual}")
+            },
         ),
-        None if !gaps.is_empty() => (
-            "🟡",
-            "medium",
-            "Manual review needed",
-            "Manual review needed. Review coverage is incomplete.",
-        ),
+        None if !gaps.is_empty() => ("🟡", "medium", "Manual review needed", manual),
         None => (
             "🟢",
             "passed",
-            "No blocking findings",
-            "No blocking findings in the reviewed scope.",
+            "No findings",
+            "No defects found in the reviewed files.".to_owned(),
         ),
     };
     Verdict {
@@ -557,7 +556,6 @@ fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -
         icon,
         label,
         recommendation,
-        gaps,
     }
 }
 
@@ -576,7 +574,7 @@ fn assessment_summary(
     let (scan_status, scan_detail) = match sast_status {
         "completed" => (
             "🟢 Completed",
-            "Results on added lines were provided to the agent as hints.",
+            "The agent got results on added lines as hints.",
         ),
         "partial" => ("🟡 Partial", "Some rules or files could not be scanned."),
         "failed" => ("🔴 Failed", "No usable scan results were available."),
@@ -596,24 +594,29 @@ fn assessment_summary(
     } else {
         "🟢 Eligible files included"
     };
+    let mut file_detail = format!("{included}/{total} files sent to the agent.");
+    for (n, text) in [
+        (*ignored, "ignored by configuration."),
+        (*removed, "deleted and not sent."),
+        (*unavailable, "without a usable patch or path."),
+    ] {
+        if n > 0 {
+            file_detail.push_str(&format!(" {n} {text}"));
+        }
+    }
     format!(
         "{}\n\n#### Worker checks\n\n\
          | Check | Status | Result |\n\
          | --- | --- | --- |\n\
          | OpenGrep | {scan_status} | {scan_detail} |\n\
-         | File coverage | {coverage_status} | {included}/{total} changed file patches included in the agent prompt. \
-         {ignored} ignored by configuration. {removed} deleted files not sent. \
-         {unavailable} without a usable patch or path. |\n\
-         | Finding validation | Completed | {} findings retained; {} filtered out. |\n\
-         | CI checks | {} CroCode reads CI results from GitHub. It runs no repository code. |\n\n\
+         | File coverage | {coverage_status} | {file_detail} |\n\
+         | CI checks | {} |\n\n\
          #### Merge recommendation\n\n\
          > **{emoji} {label}**\n\
          >\n\
          > {recommendation}\n\n\
          You decide whether to merge. This review does not prove the PR is safe.",
         review.summary,
-        review.findings.len(),
-        review.dropped,
         ci_row(ci)
     )
 }
@@ -824,7 +827,7 @@ fn finding_markdown(f: &Finding, link: Option<&str>) -> String {
     }
     out.push_str(text);
     match (parsed, &confidence) {
-        (Some((score, reason)), _) => out.push_str(&format!("\n\n> **Why {score}/100:** {reason}")),
+        (Some((_, reason)), _) => out.push_str(&format!("\n\n> {reason}")),
         (None, Some(confidence)) => out.push_str(&format!("\n\n{confidence}")),
         (None, None) => {}
     }
@@ -1022,10 +1025,8 @@ fn verdict_line(report: &Report<'_>, findings: &[Finding]) -> String {
         recommendation,
         ..
     } = &report.verdict;
-    let mut line = format!("> {} **{label}** · ", icon(name));
-    if findings.is_empty() {
-        line.push_str("No new findings");
-    } else {
+    let mut line = format!("> {} **{label}**", icon(name));
+    if !findings.is_empty() {
         let counts: Vec<String> = SEVERITIES
             .iter()
             .filter_map(|&s| {
@@ -1033,7 +1034,7 @@ fn verdict_line(report: &Report<'_>, findings: &[Finding]) -> String {
                 (n > 0).then(|| format!("{} {n} {}", icon(s.as_str()), severity_word(s)))
             })
             .collect();
-        line.push_str(&format!("{} new: {}", findings.len(), counts.join(", ")));
+        line.push_str(&format!(" · {} new: {}", findings.len(), counts.join(", ")));
     }
     if report.repeated > 0 {
         line.push_str(&format!(
@@ -1083,12 +1084,6 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
             None => body.push_str(&format!("{text}\n\n")),
         }
     }
-    if !report.verdict.gaps.is_empty() {
-        body.push_str(&format!(
-            "**Coverage gaps:** {}.\n\n",
-            report.verdict.gaps.join(" · ")
-        ));
-    }
     if let Some(text) = section("Checks not run (agent report)")
         .filter(|text| *text != format!("- {}", finding::NO_GAPS_REPORTED))
     {
@@ -1112,8 +1107,8 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
         ));
     }
     tail.push_str(&format!(
-        "<sub>{} Agent: {} · Commit {short_sha} · Code and tests were not run. \
-         This review does not prove the PR is safe.</sub>\n",
+        "<sub>{} {} · Commit {short_sha} · CroCode ran no code or tests. \
+         This review does not prove that the PR is safe.</sub>\n",
         agent_logo(report.agent),
         report.agent.name()
     ));
@@ -1543,7 +1538,7 @@ mod tests {
             "security · {} **45**/100 confidence\n\n**SQL built from input**",
             confidence_bar(45)
         )));
-        assert!(body.ends_with("Use bind parameters.\n\n> **Why 45/100:** Traced caller."));
+        assert!(body.ends_with("Use bind parameters.\n\n> Traced caller."));
         assert!(!body.contains("**Confidence:**"));
 
         f.body = "Use bind parameters.\n\n**Confidence:** Not reported.".into();
@@ -1673,7 +1668,7 @@ mod tests {
         assert!(body.contains("<summary>Findings not posted inline (1)</summary>"));
         let link = "https://github.com/owner/repo/blob/abcdef123/src/a.rs#L4";
         assert_eq!(body.matches(link).count(), 1);
-        assert!(body.contains("Agent: codex · Commit abcdef1"));
+        assert!(body.contains("codex · Commit abcdef1 · CroCode ran no code or tests."));
         let all = review_body(&report("", clean(), Agent::Codex), &findings, true);
         assert_eq!(all.matches(link).count(), 2);
     }
@@ -1703,7 +1698,7 @@ mod tests {
             false,
         );
         assert!(body.starts_with(&format!(
-            "> {} **Manual review needed** · No new findings · 2 earlier findings still present\n",
+            "> {} **Manual review needed** · 2 earlier findings still present\n>\n> Review these gaps manually: OpenGrep timed out.\n",
             icon("medium")
         )));
         let position = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}: {body}"));
@@ -1716,10 +1711,8 @@ mod tests {
             icon("skipped")
         )));
         assert!(position("\nReview.\n") < position("**70/100 confidence**"));
-        assert!(
-            position("**70/100 confidence**") < position("**Coverage gaps:** OpenGrep timed out.")
-        );
-        assert!(position("**Coverage gaps:**") < position("- Unit tests."));
+        assert!(position("Review these gaps manually") < position("**70/100 confidence**"));
+        assert!(position("**70/100 confidence**") < position("- Unit tests."));
         assert!(position("- Unit tests.") < position("<summary>Review details</summary>"));
         assert!(position("<summary>Review details</summary>") < position("- Read tests."));
         assert!(body.contains(&format!("| OpenGrep | {} Timed out |", icon("timeout"))));
@@ -1738,7 +1731,7 @@ mod tests {
             false,
         );
         assert!(!clean_body.contains("Checks not run"));
-        assert!(!clean_body.contains("Coverage gaps"));
+        assert!(!clean_body.contains("Review these gaps manually"));
         assert!(!clean_body.contains("<details>"));
     }
 
@@ -1797,9 +1790,8 @@ mod tests {
         };
         let summary = assessment_summary(&review, &coverage, "completed", None);
         assert!(summary.contains("| File coverage | 🟢 Eligible files included |"));
-        assert!(summary.contains("2/3 changed file patches included in the agent prompt."));
-        assert!(summary.contains("1 ignored by configuration. 0 deleted files not sent."));
-        assert!(summary.contains("No blocking findings in the reviewed scope."));
+        assert!(summary.contains("| File coverage | 🟢 Eligible files included | 2/3 files sent to the agent. 1 ignored by configuration. |"));
+        assert!(summary.contains("No defects found in the reviewed files."));
         assert!(!summary.contains("Manual review needed"));
         assert!(!summary.contains("inspected"));
     }
@@ -1815,8 +1807,8 @@ mod tests {
         let summary =
             assessment_summary(&finding::Validated::default(), &coverage, "completed", None);
         assert!(summary.contains("Manual review needed"));
-        assert!(summary.contains("1 deleted files not sent"));
-        assert!(!summary.contains("No blocking findings"));
+        assert!(summary.contains("1 deleted and not sent."));
+        assert!(!summary.contains("No findings"));
     }
 
     #[test]
@@ -1832,8 +1824,10 @@ mod tests {
         let summary = assessment_summary(&review, &coverage, "completed", None);
         assert!(summary.contains("| File coverage | 🟡 Incomplete |"));
         assert!(summary.contains("1 without a usable patch or path."));
-        assert!(summary.contains("Manual review needed. Review coverage is incomplete."));
-        assert!(!summary.contains("No blocking findings"));
+        assert!(
+            summary.contains("Review these gaps manually: 1 file without a usable patch or path.")
+        );
+        assert!(!summary.contains("No findings"));
     }
 
     #[test]
@@ -1846,12 +1840,11 @@ mod tests {
         let summary = assessment_summary(&review, &full(8), "completed", None);
         let verdict = assess(&review, &full(8), "completed");
         let body = review_body(&report(&summary, verdict, Agent::Codex), &[], false);
-        assert!(body.contains("**No blocking findings** · No new findings"));
+        assert!(body.contains("**No findings**\n>\n> No defects found in the reviewed files."));
         assert!(body.contains("80/100"));
-        assert!(body.contains("No blocking findings in the reviewed scope."));
-        assert!(body.contains("does not prove the PR is safe"));
-        assert!(body.contains("8/8 changed file patches included in the agent prompt"));
-        assert!(body.contains("tests were not run"));
+        assert!(body.contains("does not prove that the PR is safe"));
+        assert!(body.contains("8/8 files sent to the agent."));
+        assert!(body.contains("CroCode ran no code or tests."));
         assert!(
             assessment_summary(
                 &review,
@@ -1890,7 +1883,7 @@ mod tests {
             assert!(summary.contains("| CI checks | ⚪ Unknown | CroCode could not read"));
             if status != "completed" {
                 assert!(summary.contains("Manual review needed"));
-                assert!(!summary.contains("No blocking findings"));
+                assert!(!summary.contains("No findings"));
             }
         }
     }
@@ -1907,7 +1900,12 @@ mod tests {
         let body = review_body(&report(&summary, verdict, Agent::Claude), &[], false);
         assert!(body.contains(&format!("{} **Findings to resolve**", icon("high"))));
         assert!(body.contains("Resolve the reported findings before merge."));
-        assert!(!body.contains("No blocking findings"));
+        assert!(!body.contains("No findings"));
+        let gapped = assess(&review, &full(1), "timed_out");
+        assert_eq!(
+            gapped.recommendation,
+            "Resolve the reported findings before merge. Review these gaps manually: OpenGrep timed out."
+        );
         let mut non_inline = finding(false, None);
         non_inline.body =
             "Evidence.\n\n**Confidence:** 90/100 (agent estimate). Traced caller.".into();
@@ -1916,8 +1914,9 @@ mod tests {
             &[non_inline],
             false,
         );
-        assert!(body.contains("90/100"));
+        assert!(body.contains("**90**/100 confidence"));
         assert!(body.contains("Evidence."));
+        assert!(body.contains("> Traced caller."));
     }
 
     #[test]
