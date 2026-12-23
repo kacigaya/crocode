@@ -12,3 +12,5 @@ web/site/next-env.d.ts
 !.env.example
 *.pem
 /work
+AGENTS.md
+CLAUDE.md
