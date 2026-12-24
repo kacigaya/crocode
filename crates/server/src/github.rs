@@ -58,6 +58,8 @@ pub struct ReviewComment {
     pub line: Option<u32>,
     pub start_line: Option<u32>,
     pub side: Option<String>,
+    #[serde(default)]
+    pub diff_hunk: String,
     pub user: Option<User>,
 }
 
@@ -346,6 +348,17 @@ impl GitHub {
     }
 }
 
+impl ReviewComment {
+    /// Commented lines of the current head. `None` when the comment is
+    /// outdated or on removed lines.
+    pub fn range(&self) -> Option<(u32, u32)> {
+        match (self.line, self.side.as_deref()) {
+            (Some(end), Some("RIGHT")) => Some((self.start_line.unwrap_or(end), end)),
+            _ => None,
+        }
+    }
+}
+
 impl RepoClient {
     pub fn token(&self) -> &str {
         &self.token
@@ -475,6 +488,17 @@ impl RepoClient {
                 None::<&()>,
             )
             .await?)
+    }
+
+    pub async fn edit_review_comment(&self, id: i64, body: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .client
+            .patch(
+                format!("/repos/{}/pulls/comments/{id}", self.repo),
+                Some(&json!({ "body": body })),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn reply(&self, number: i64, comment_id: i64, body: &str) -> Result<()> {

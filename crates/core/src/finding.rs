@@ -154,6 +154,37 @@ pub fn fix_diff(text: &str, edits: &[Edit]) -> Option<String> {
     (diff.chars().count() <= MAX_FIX_CHARS).then_some(diff)
 }
 
+/// Code generated for lines `start..=end` of `text`: a suggestion when one edit
+/// replaces exactly those lines, else a diff from `fix_diff`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GeneratedCode {
+    Suggestion(String),
+    Fix(String),
+}
+
+/// Returns `None` when `fix_diff` rejects the edits or they change nothing.
+pub fn generated_code(text: &str, edits: &[Edit], start: u32, end: u32) -> Option<GeneratedCode> {
+    let diff = fix_diff(text, edits)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let changes = edits.iter().any(|edit| {
+        let old = &lines[edit.start_line as usize - 1..edit.end_line as usize];
+        !strip_control(&edit.replacement)
+            .lines()
+            .eq(old.iter().copied())
+    });
+    if !changes {
+        return None;
+    }
+    if let [edit] = edits
+        && (edit.start_line, edit.end_line) == (start, end)
+        && !edit.replacement.trim().is_empty()
+        && edit.replacement.chars().count() <= MAX_SUGGESTION_CHARS
+    {
+        return Some(GeneratedCode::Suggestion(strip_control(&edit.replacement)));
+    }
+    Some(GeneratedCode::Fix(diff))
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RawFinding {
     pub path: String,
@@ -465,6 +496,39 @@ mod tests {
             min_severity: Severity::Low,
             max_inline: 10,
             source: &|_| Some("one\ntwo\nthree\nfour\n".into()),
+        }
+    }
+
+    #[test]
+    fn generated_code_is_a_suggestion_only_for_the_commented_lines() {
+        let text = "a\nb\nc\n";
+        let edit = |start_line, end_line, replacement: &str| Edit {
+            start_line,
+            end_line,
+            replacement: replacement.into(),
+        };
+        let code = |edits: &[Edit]| generated_code(text, edits, 2, 3);
+        assert_eq!(
+            code(&[edit(2, 3, "x\u{7}\ny")]),
+            Some(GeneratedCode::Suggestion("x\ny".into()))
+        );
+        for (edits, diff) in [
+            (vec![edit(2, 2, "x")], "@@ -2,1 +2,1 @@\n-b\n+x"),
+            (vec![edit(2, 3, "")], "@@ -2,2 +2,0 @@\n-b\n-c"),
+            (
+                vec![edit(1, 1, "x"), edit(2, 3, "y")],
+                "@@ -1,1 +1,1 @@\n-a\n+x\n@@ -2,2 +2,1 @@\n-b\n-c\n+y",
+            ),
+        ] {
+            assert_eq!(code(&edits), Some(GeneratedCode::Fix(diff.into())));
+        }
+        for edits in [
+            vec![],
+            vec![edit(2, 3, "b\nc")],
+            vec![edit(0, 1, "x")],
+            vec![edit(3, 4, "x")],
+        ] {
+            assert_eq!(code(&edits), None);
         }
     }
 

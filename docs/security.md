@@ -94,7 +94,11 @@ The worker renders the removed lines from its checkout. The agent supplies only 
 A fenced block in agent text cannot replace the worker's block, because the block's fence is longer than any backtick run inside it.
 After the commit, the same token resolves that one review thread through the GraphQL API.
 CroCode does not push to forks. Branch protection still applies.
-No agent runs, and the token never leaves the API process.
+No agent runs in the API, and the Contents write token never leaves the API process.
+If the comment has no code, the API queues a request instead of a commit. The write access check still runs first.
+The worker then runs an agent in the normal sandbox and edits the comment with its Contents read token.
+The finding text and the diff go to the agent as untrusted data. The reply text does not.
+Generated code is never committed until a user with write access sends the command again.
 The dashboard API asks GitHub which installations a user can access.
 Its 60-second cache keeps token hashes, not raw user tokens.
 The API does not store user tokens in Postgres.

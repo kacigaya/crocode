@@ -1655,3 +1655,59 @@ async fn dashboard_review_request_checks_access_and_input(pool: PgPool) {
     assert_eq!(post("admin", 1, good).await, StatusCode::BAD_GATEWAY);
     assert!(statuses(&pool).await.is_empty());
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn fix_requests_queue_once_and_follow_the_lease(pool: PgPool) {
+    const LEASE: Duration = Duration::from_secs(60);
+    installation(&pool, 1).await;
+    installation(&pool, 2).await;
+    let request = |comment_id, installation_id| db::NewFixRequest {
+        comment_id,
+        installation_id,
+        repo_id: 10,
+        repo_full_name: "acme/api",
+        pr_number: 7,
+    };
+    assert!(db::request_fix(&pool, &request(1, 1)).await.unwrap());
+    assert!(!db::request_fix(&pool, &request(1, 1)).await.unwrap());
+
+    let job = db::claim_fix(&pool, "a", 1, LEASE).await.unwrap().unwrap();
+    assert_eq!((job.comment_id, job.attempts), (1, 1));
+    assert!(!db::request_fix(&pool, &request(1, 1)).await.unwrap());
+
+    assert!(db::request_fix(&pool, &request(2, 1)).await.unwrap());
+    enqueue(&pool, 1, 7).await;
+    assert!(db::claim_fix(&pool, "b", 1, LEASE).await.unwrap().is_none());
+    assert!(db::claim_review(&pool, "b", 1).await.unwrap().is_none());
+    assert!(db::request_fix(&pool, &request(3, 2)).await.unwrap());
+    let other = db::claim_fix(&pool, "b", 1, LEASE).await.unwrap().unwrap();
+    assert_eq!(other.comment_id, 3);
+
+    assert!(!db::extend_fix(&pool, 1, "b", LEASE).await.unwrap());
+    assert!(db::extend_fix(&pool, 1, "a", Duration::ZERO).await.unwrap());
+    sqlx::query("DELETE FROM fix_requests WHERE comment_id = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let taken = db::claim_fix(&pool, "c", 1, LEASE).await.unwrap().unwrap();
+    assert_eq!((taken.comment_id, taken.attempts), (1, 2));
+    assert!(!db::extend_fix(&pool, 1, "a", LEASE).await.unwrap());
+    assert!(!db::finish_fix(&pool, 1, "a").await.unwrap());
+
+    db::retry_fix(&pool, 1, "c", Duration::ZERO, false)
+        .await
+        .unwrap();
+    let job = db::claim_fix(&pool, "c", 1, LEASE).await.unwrap().unwrap();
+    assert_eq!(job.attempts, 2);
+    db::retry_fix(&pool, 1, "c", LEASE, true).await.unwrap();
+    assert!(db::claim_fix(&pool, "c", 1, LEASE).await.unwrap().is_none());
+    db::retry_fix(&pool, 3, "b", Duration::ZERO, true)
+        .await
+        .unwrap();
+    let job = db::claim_fix(&pool, "c", 1, LEASE).await.unwrap().unwrap();
+    assert_eq!((job.comment_id, job.attempts), (3, 2));
+    assert!(db::finish_fix(&pool, 3, "c").await.unwrap());
+    assert!(db::request_fix(&pool, &request(3, 2)).await.unwrap());
+    assert!(db::claim_review(&pool, "d", 1).await.unwrap().is_some());
+}

@@ -238,6 +238,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "apply-suggestion", title: "Apply a suggestion",
       content: <>
         <p>To commit a suggested change, reply to its review comment with a line that is only <code>@my-crocode-app apply</code>. CroCode commits the change to the pull request branch as its bot account, with a <code>Co-authored-by:</code> trailer for you. A fix that needs lines outside the commented range, such as a missing import, appears as a diff of the same file. The same reply commits it when every removed line still matches the file. After the commit, it resolves the review thread. It then replies with the commit or the reason it did not apply.</p>
+        <p>If the comment has no code, the first reply does not commit. CroCode runs an agent on that finding and adds the code to the comment. Check the code, then send the same reply again to commit it. If the fix needs another file, CroCode replies with the reason instead.</p>
         <p>Only users with write access can apply a suggestion. CroCode does not push to forks, outdated comments, or files that changed since the comment. Branch protection still applies. The App needs Contents read and write access and Pull request review comment events. GitHub&apos;s own <strong>Commit suggestion</strong> button still works and makes you the author.</p>
       </>,
     },
