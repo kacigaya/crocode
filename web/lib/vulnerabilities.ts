@@ -43,6 +43,9 @@ export function parseVulnerabilityFilters(
   };
 }
 
+export const parseVulnerabilityView = (value: unknown): VulnerabilityView =>
+  value === "repositories" ? "repositories" : "priority";
+
 export function matchesVulnerability(
   repo: string,
   alert: DependencyAlert,

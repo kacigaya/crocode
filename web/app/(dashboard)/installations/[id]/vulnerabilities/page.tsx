@@ -6,10 +6,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { optionalApi } from "@/lib/api";
 import { validInstallationId } from "@/lib/format";
 import type { VulnerabilityReport } from "@/lib/types";
-import {
-  parseVulnerabilityFilters,
-  vulnerabilityPageHref,
-} from "@/lib/vulnerabilities";
 
 export const metadata: Metadata = {
   title: "Vulnerabilities",
@@ -24,11 +20,7 @@ export default async function VulnerabilitiesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
-  const search = await searchParams;
-  const { page: value } = search;
-  const filters = parseVulnerabilityFilters(search);
-  const view =
-    search.view === "repositories" ? "repositories" : "priority";
+  const { page: value } = await searchParams;
   if (
     !validInstallationId(id) ||
     (value !== undefined &&
@@ -55,12 +47,10 @@ export default async function VulnerabilitiesPage({
     );
   return (
     <VulnerabilityAlerts
-      key={vulnerabilityPageHref(page, filters, view)}
+      key={page}
       report={report}
       webUrl={webUrl}
       page={page}
-      initialFilters={filters}
-      initialView={view}
       coverage={<VulnerabilityCoverage report={report} webUrl={webUrl} />}
     />
   );
