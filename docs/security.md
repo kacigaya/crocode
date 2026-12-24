@@ -53,7 +53,7 @@ A multiline range must stay inside one hunk.
 Other valid findings move to the review summary.
 Suggestions need an inline range.
 
-CroCode escapes HTML, disables Markdown images, removes control characters, and breaks mentions in agent prose.
+CroCode breaks HTML tags with a zero-width space, disables Markdown images, removes control characters, and breaks mentions in agent prose.
 It limits summaries, titles, bodies, suggestions, and the number of findings.
 Suggestion code stays inside a fence longer than any backtick run in that code.
 Images matter because a URL can encode private code and cause a remote fetch.
