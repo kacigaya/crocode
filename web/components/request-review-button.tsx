@@ -9,13 +9,23 @@ export function RequestReviewButton({
   installationId,
   repo,
   number,
+  returnTo = "installation",
 }: {
   installationId: number;
   repo: string;
   number: number;
+  returnTo?: "installation" | "pull";
 }) {
   return (
-    <form action={requestReview.bind(null, String(installationId), repo, number)}>
+    <form
+      action={requestReview.bind(
+        null,
+        String(installationId),
+        repo,
+        number,
+        returnTo,
+      )}
+    >
       <Submit label={`Request review of ${repo}#${number}`} />
     </form>
   );

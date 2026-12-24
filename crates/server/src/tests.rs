@@ -420,7 +420,10 @@ async fn findings_retry_keeps_published_rows_and_dedupes_in_same_pr(pool: PgPool
     )
     .await
     .unwrap();
-    assert_eq!(db::review_contents(&pool, id).await.unwrap().0.len(), 2);
+    assert_eq!(
+        db::review_contents(&pool, id).await.unwrap().findings.len(),
+        2
+    );
     assert_eq!(
         db::published_fingerprints(&pool, 10, 1, Uuid::nil())
             .await
@@ -453,7 +456,7 @@ async fn findings_retry_keeps_published_rows_and_dedupes_in_same_pr(pool: PgPool
     let mut rows: Vec<(String, bool)> = db::review_contents(&pool, id)
         .await
         .unwrap()
-        .0
+        .findings
         .into_iter()
         .map(|f| (f.title, f.published))
         .collect();
@@ -468,7 +471,11 @@ async fn findings_retry_keeps_published_rows_and_dedupes_in_same_pr(pool: PgPool
         ["posted".into()].into()
     );
     assert_eq!(
-        db::review_contents(&pool, other_pr).await.unwrap().0.len(),
+        db::review_contents(&pool, other_pr)
+            .await
+            .unwrap()
+            .findings
+            .len(),
         1
     );
     // Posting marks exactly the posted findings and saves the review ID.
@@ -518,7 +525,7 @@ async fn review_files_replace_on_retry(pool: PgPool) {
     let paths: Vec<String> = db::review_contents(&pool, id)
         .await
         .unwrap()
-        .1
+        .files
         .into_iter()
         .map(|f| f.path)
         .collect();
@@ -526,13 +533,16 @@ async fn review_files_replace_on_retry(pool: PgPool) {
     db::insert_findings(&pool, id, 10, 1, &[], &[("b.rs", "new")])
         .await
         .unwrap();
-    let rows = db::review_contents(&pool, id).await.unwrap().1;
+    let rows = db::review_contents(&pool, id).await.unwrap().files;
     assert_eq!(rows.len(), 1);
     assert_eq!(
         (rows[0].path.as_str(), rows[0].patch.as_str()),
         ("b.rs", "new")
     );
-    assert_eq!(db::review_contents(&pool, other).await.unwrap().1.len(), 1);
+    assert_eq!(
+        db::review_contents(&pool, other).await.unwrap().files.len(),
+        1
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -563,7 +573,9 @@ async fn review_contents_roll_back_together(pool: PgPool) {
         .await
         .is_err()
     );
-    let (findings, files, _) = db::review_contents(&pool, id).await.unwrap();
+    let db::ReviewContents {
+        findings, files, ..
+    } = db::review_contents(&pool, id).await.unwrap();
     assert_eq!(findings.len(), 1);
     assert!(findings[0].published);
     assert_eq!(files.len(), 1);
@@ -663,13 +675,17 @@ async fn retention_removes_old_and_deleted_reviews_with_their_contents(pool: PgP
     assert_eq!(db::prune_reviews(&pool).await.unwrap(), 3);
     for id in [expired, legacy, deleted] {
         assert!(db::review(&pool, id).await.unwrap().is_none());
-        let (findings, files, _) = db::review_contents(&pool, id).await.unwrap();
+        let db::ReviewContents {
+            findings, files, ..
+        } = db::review_contents(&pool, id).await.unwrap();
         assert!(findings.is_empty());
         assert!(files.is_empty());
     }
     for id in [recent, active, running] {
         assert!(db::review(&pool, id).await.unwrap().is_some());
-        let (findings, files, _) = db::review_contents(&pool, id).await.unwrap();
+        let db::ReviewContents {
+            findings, files, ..
+        } = db::review_contents(&pool, id).await.unwrap();
         assert_eq!(findings.len(), 1);
         assert_eq!(files.len(), 1);
     }
@@ -770,7 +786,7 @@ async fn pull_filters_and_latest_review_per_pull(pool: PgPool) {
         .await
         .unwrap();
 
-    let timeline = db::list_reviews(&pool, 1, None, Some(("acme/api", 1)), 50)
+    let timeline = db::list_reviews(&pool, 1, None, Some(pull_filter("acme/api", None)), 50)
         .await
         .unwrap();
     let ids: Vec<Uuid> = timeline.iter().map(|r| r.id).collect();
@@ -1319,7 +1335,7 @@ async fn sast_results_are_stored_shown_and_reset_on_retry(pool: PgPool) {
         .await
         .unwrap()
     );
-    let (_, _, sast) = db::review_contents(&pool, id).await.unwrap();
+    let sast = db::review_contents(&pool, id).await.unwrap().sast;
     assert_eq!(sast.status.as_deref(), Some("partial"));
     let rules: Vec<&str> = sast.results.iter().map(|r| r.rule_id.as_str()).collect();
     assert_eq!(rules, ["c", "a"], "a rerun replaces results in agent order");
@@ -1343,7 +1359,7 @@ async fn sast_results_are_stored_shown_and_reset_on_retry(pool: PgPool) {
         .await
         .unwrap();
     assert!(db::requeue_review(&pool, id).await.unwrap());
-    let (_, _, sast) = db::review_contents(&pool, id).await.unwrap();
+    let sast = db::review_contents(&pool, id).await.unwrap().sast;
     assert!(sast.status.is_none() && sast.results.is_empty());
 }
 
@@ -1412,7 +1428,7 @@ async fn requested_reviews_force_a_new_run_of_the_head(pool: PgPool) {
     );
     let (row, _) = db::review(&pool, job.id).await.unwrap().unwrap();
     assert_eq!((row.attempts, row.finished_at), (0, None));
-    let (_, _, sast) = db::review_contents(&pool, job.id).await.unwrap();
+    let sast = db::review_contents(&pool, job.id).await.unwrap().sast;
     assert!(sast.status.is_none());
 
     db::claim_review(&pool, "worker", 1).await.unwrap().unwrap();
@@ -1710,4 +1726,251 @@ async fn fix_requests_queue_once_and_follow_the_lease(pool: PgPool) {
     assert!(db::finish_fix(&pool, 3, "c").await.unwrap());
     assert!(db::request_fix(&pool, &request(3, 2)).await.unwrap());
     assert!(db::claim_review(&pool, "d", 1).await.unwrap().is_some());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn findings_count_the_reviews_of_their_pull_request(pool: PgPool) {
+    installation(&pool, 1).await;
+    let mut ids = Vec::new();
+    for (sha, status, findings) in [
+        (
+            "a",
+            "succeeded",
+            vec![finding("kept", true), finding("gone", true)],
+        ),
+        ("b", "failed", vec![finding("kept", false)]),
+        (
+            "c",
+            "succeeded",
+            vec![finding("kept", false), finding("new", false)],
+        ),
+    ] {
+        let id = enqueue_sha(&pool, sha).await;
+        db::insert_findings(&pool, id, 10, 1, &findings, &[])
+            .await
+            .unwrap();
+        sqlx::query("UPDATE reviews SET status = $2 WHERE id = $1")
+            .bind(id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let other_pull = enqueue(&pool, 1, 2).await;
+    db::insert_findings(&pool, other_pull, 10, 2, &[finding("new", true)], &[])
+        .await
+        .unwrap();
+    let state = state(pool.clone());
+    with_access(&state, "member", &[(1, false)]);
+    let counts = async |id: Uuid| {
+        let (_, body) = call(&state, "GET", &format!("/api/v1/reviews/{id}"), "member").await;
+        let mut rows: Vec<(i64, bool, bool)> = body["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["review_count"].as_i64().unwrap(),
+                    f["posted"].as_bool().unwrap(),
+                    f["published"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(counts(ids[0]).await, [(1, true, true), (1, true, true)]);
+    assert_eq!(counts(ids[2]).await, [(1, false, false), (2, true, false)]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn assessment_is_stored_and_cleared_by_a_new_request(pool: PgPool) {
+    installation(&pool, 1).await;
+    let id = enqueue_sha(&pool, "head").await;
+    db::claim_review(&pool, "worker", 1).await.unwrap().unwrap();
+    let assessment = json!({"gaps": ["OpenGrep timed out"], "files_included": 1});
+    db::finish_review(
+        &pool,
+        id,
+        "worker",
+        &db::Finish {
+            status: "succeeded",
+            assessment: Some(assessment.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let state = state(pool.clone());
+    with_access(&state, "member", &[(1, false)]);
+    let path = format!("/api/v1/reviews/{id}");
+    let (_, body) = call(&state, "GET", &path, "member").await;
+    assert_eq!(body["assessment"], assessment);
+    db::request_review(
+        &pool,
+        &db::NewReview {
+            installation_id: 1,
+            repo_id: 10,
+            repo_full_name: "acme/api",
+            pr_number: 1,
+            pr_title: "Fix login",
+            head_sha: "head",
+            base_sha: "base",
+        },
+    )
+    .await
+    .unwrap();
+    let (_, body) = call(&state, "GET", &path, "member").await;
+    assert_eq!(body["assessment"], Value::Null);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn pull_details_stay_inside_the_installation(pool: PgPool) {
+    installation(&pool, 1).await;
+    let state = state(pool);
+    with_access(&state, "member", &[(1, false)]);
+    with_access(&state, "stranger", &[(2, true)]);
+    for (path, token, expected) in [
+        ("acme/api/7", "stranger", StatusCode::NOT_FOUND),
+        ("acme/api/0", "member", StatusCode::NOT_FOUND),
+        ("acme/a%3Fb/7", "member", StatusCode::NOT_FOUND),
+        ("acme/api/7", "member", StatusCode::BAD_GATEWAY),
+    ] {
+        let path = format!("/api/v1/installations/1/pulls/{path}");
+        assert_eq!(
+            call(&state, "GET", &path, token).await.0,
+            expected,
+            "{path}"
+        );
+    }
+}
+
+fn pull_filter(repo: &str, repo_id: Option<i64>) -> db::PullFilter<'_> {
+    db::PullFilter {
+        repo,
+        repo_id,
+        number: 1,
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn a_new_run_marks_posted_findings_it_did_not_report(pool: PgPool) {
+    installation(&pool, 1).await;
+    let id = enqueue_sha(&pool, "head").await;
+    let posted = [finding("stale", true), finding("kept", true)];
+    db::insert_findings(&pool, id, 10, 1, &posted, &[])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE reviews SET status = 'succeeded' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = async || {
+        let mut rows: Vec<(bool, i64, bool)> = db::review_contents(&pool, id)
+            .await
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|f| (f.reported, f.review_count, f.published))
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(rows().await, [(true, 1, true), (true, 1, true)]);
+    let next = [finding("kept", false), finding("new", false)];
+    db::insert_findings(&pool, id, 10, 1, &next, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        rows().await,
+        [(false, 0, true), (true, 1, false), (true, 1, true)]
+    );
+    db::insert_findings(&pool, id, 10, 1, &posted, &[])
+        .await
+        .unwrap();
+    assert_eq!(rows().await, [(true, 1, true), (true, 1, true)]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn pull_reviews_survive_a_rename_and_ignore_name_case(pool: PgPool) {
+    installation(&pool, 1).await;
+    let id = enqueue(&pool, 1, 1).await;
+    for (repo, repo_id, expected) in [
+        ("acme/api", None, vec![id]),
+        ("Acme/API", None, vec![id]),
+        ("acme/renamed", None, vec![]),
+        ("acme/renamed", Some(10), vec![id]),
+        ("acme/api", Some(11), vec![]),
+    ] {
+        let found = db::list_reviews(&pool, 1, None, Some(pull_filter(repo, repo_id)), 50)
+            .await
+            .unwrap();
+        let found: Vec<Uuid> = found.iter().map(|r| r.id).collect();
+        assert_eq!(found, expected, "{repo} {repo_id:?}");
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn pull_details_follow_the_github_answer(pool: PgPool) {
+    use axum::response::IntoResponse;
+    installation(&pool, 1).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let owner = match uri.path() {
+            "/repos/renamed/api/pulls/3" => Some(101),
+            "/repos/other/api/pulls/3" => Some(999),
+            _ => None,
+        };
+        if let Some(owner) = owner {
+            return axum::Json(json!({
+                "title": "Fix login", "state": "open", "merged": false, "draft": false,
+                "user": {"login": "octocat", "id": 1},
+                "base": {"ref": "main", "sha": "b", "repo": {
+                    "id": 10, "full_name": "acme/core", "owner": {"login": "x", "id": owner}
+                }},
+                "head": {"ref": "fix", "sha": "h", "repo": null},
+                "additions": 1, "deletions": 0, "changed_files": 1, "commits": 1,
+                "created_at": "2026-11-01T09:00:00Z"
+            }))
+            .into_response();
+        }
+        let body = axum::Json(json!({"message": "Forbidden"}));
+        if uri.path().ends_with("/1") {
+            let limited = [("x-ratelimit-remaining", "0")];
+            (StatusCode::FORBIDDEN, limited, body).into_response()
+        } else {
+            (StatusCode::FORBIDDEN, body).into_response()
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = AppState {
+        github: GitHub::for_test_at(&origin),
+        ..state(pool)
+    };
+    with_access(&state, "member", &[(1, false)]);
+    for (pull, expected) in [
+        ("acme/api/1", StatusCode::BAD_GATEWAY),
+        ("acme/api/2", StatusCode::NOT_FOUND),
+        ("renamed/api/3", StatusCode::OK),
+        ("other/api/3", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/api/v1/installations/1/pulls/{pull}");
+        let (status, body) = call(&state, "GET", &path, "member").await;
+        assert_eq!(status, expected, "{pull}");
+        if status == StatusCode::OK {
+            assert_eq!(body["repo_id"], 10);
+            assert_eq!(body["repo_full_name"], "acme/core");
+            assert_eq!(body["head_sha"], "h");
+        }
+    }
+    server.abort();
 }

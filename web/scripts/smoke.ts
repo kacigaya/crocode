@@ -51,6 +51,10 @@ let canAdmin = true;
 let empty = false;
 let pullsFail = false;
 let vulnerabilitiesFail = false;
+let pullStatus = 200;
+let pullHead = "abc123";
+let pullRepo = "acme/api";
+let requestStatus = 200;
 let reviewSummary = '<script>alert("summary")</script>';
 const calls: string[] = [];
 const patches: unknown[] = [];
@@ -174,6 +178,30 @@ const mock = Bun.serve({
         ],
       });
     }
+    if (url.pathname === "/api/v1/installations/123/review-requests") {
+      controls.push(url.pathname);
+      return Response.json({ status: "queued" }, { status: requestStatus });
+    }
+    if (url.pathname === "/api/v1/installations/123/pulls/acme/api/42")
+      return pullStatus === 200
+        ? Response.json({
+            repo_id: 77,
+            repo_full_name: pullRepo,
+            title: "<b>Live title</b>",
+            head_sha: pullHead,
+            state: "open",
+            draft: false,
+            author: "octocat",
+            author_id: 1,
+            base_ref: "main",
+            head_ref: "feat/login",
+            additions: 78,
+            deletions: 45,
+            changed_files: 3,
+            commits: 2,
+            created_at: "2026-11-01T09:00:00Z",
+          })
+        : Response.json({ error: "Mock error" }, { status: pullStatus });
     if (url.pathname === `/api/v1/reviews/${reviewId}/pull`)
       return Response.json({ error: "Not found" }, { status: 404 });
     if (
@@ -207,7 +235,14 @@ const mock = Bun.serve({
           ],
         },
         summary: reviewSummary,
-        findings: ["low", "high"].map((severity, i) => ({
+        assessment: {
+          gaps: ["OpenGrep timed out"],
+          files_included: 2,
+          files_total: 3,
+          ci: { passed: 4, failed: 1, running: 0 },
+          confidence: 72,
+        },
+        findings: ["low", "high", "critical"].map((severity, i) => ({
           id: `finding-${i}`,
           path: "src/auth.rs",
           start_line: 119,
@@ -218,6 +253,9 @@ const mock = Bun.serve({
           body: '<img src=x onerror="alert(1)">',
           suggestion: "<script>untrusted</script>",
           published: true,
+          reported: severity !== "critical",
+          review_count: 1,
+          posted: true,
         })),
       });
     return Response.json({ error: "Not found" }, { status: 404 });
@@ -459,6 +497,73 @@ try {
   assert.equal(degraded.status, 200);
   assert.match(await degraded.text(), /Cannot load open pull requests/);
   pullsFail = false;
+  console.log("Checking pull request page");
+  assert.ok(overview.includes('href="/pulls/123/acme/api/43"'));
+  const pullPage = "/pulls/123/acme/api/42";
+  const pullHtml = await (await get(pullPage)).text();
+  assert.ok(pullHtml.includes("&lt;b&gt;Live title&lt;/b&gt;"));
+  assert.ok(!pullHtml.includes("<b>Live title</b>"));
+  assert.match(pullHtml, /2 findings to resolve/);
+  assert.match(pullHtml, /1 high, 1 low/);
+  assert.ok(!pullHtml.includes("critical finding"));
+  assert.ok(calls.some((call) => call.includes("pr=42") && call.includes("repo_id=77")));
+  assert.match(pullHtml, /2 of 3/);
+  assert.match(pullHtml, /1 of 5 failed/);
+  assert.match(pullHtml, /OpenGrep timed out/);
+  assert.match(pullHtml, /\/acme\/api\/blob\/abc123\/src\/auth\.rs#L119-L120/);
+  assert.ok(!pullHtml.includes("<script>untrusted</script>"));
+  assert.ok(!pullHtml.includes('<img src=x onerror="alert(1)">'));
+  assert.ok(!pullHtml.includes(token));
+  assert.ok(!pullHtml.includes("The branch has newer commits"));
+  pullHead = "def4567890";
+  const outdated = await (await get(pullPage)).text();
+  assert.match(outdated, /The branch has newer commits/);
+  const requested = await submit(
+    pullPage,
+    actionForm(outdated, "Request review"),
+    { Cookie: sessionCookie, Origin: origin },
+  );
+  assert.equal(requested.headers.get("location"), `${pullPage}?requested=queued`);
+  assert.deepEqual(controls.splice(0), [
+    "/api/v1/installations/123/review-requests",
+  ]);
+  requestStatus = 404;
+  const refused = await submit(
+    pullPage,
+    actionForm(outdated, "Request review"),
+    { Cookie: sessionCookie, Origin: origin },
+  );
+  assert.equal(
+    refused.headers.get("location"),
+    `${pullPage}?request_error=missing`,
+  );
+  assert.match(
+    await (await get(`${pullPage}?request_error=missing`)).text(),
+    /The CroCode app cannot access this repository/,
+  );
+  requestStatus = 200;
+  controls.length = 0;
+  pullRepo = "acme/core";
+  const renamed = await (await get(pullPage)).text();
+  assert.match(renamed, /Request review of acme\/core#42/);
+  assert.match(renamed, /\/acme\/core\/pull\/42/);
+  assert.ok(!renamed.includes("Request review of acme/api#42"));
+  pullRepo = "acme/api";
+  canAdmin = false;
+  assert.ok(!(await (await get(pullPage)).text()).includes("Request review"));
+  canAdmin = true;
+  pullStatus = 502;
+  const offline = await (await get(pullPage)).text();
+  assert.match(offline, /Cannot load the pull request from GitHub/);
+  assert.match(offline, /2 findings/);
+  pullStatus = 404;
+  assert.match(await (await get(pullPage)).text(), /Page not found/);
+  pullStatus = 200;
+  pullHead = "abc123";
+  assert.match(
+    await (await get("/pulls/123/acme/api/0")).text(),
+    /Page not found/,
+  );
   console.log("Checking vulnerabilities");
   response = await get("/installations/123/vulnerabilities");
   const vulnerabilities = await response.text();
@@ -607,7 +712,7 @@ try {
   const detail = await response.text();
   assert.equal(response.status, 200, "A hidden GitHub pull request keeps the page");
   assert.match(detail, /This review/);
-  assert.match(detail, /2 findings, 1 high/);
+  assert.match(detail, /3 findings, 1 critical/);
   assert.ok(
     calls.some((call) => call.includes("repo=acme%2Fapi") && call.includes("pr=42")),
   );
@@ -615,7 +720,7 @@ try {
   // Server Components payload, in API order.
   assert.deepEqual(
     [...detail.matchAll(/<h3[^>]*>(\w+) finding<\/h3>/g)].map((m) => m[1]),
-    ["high", "low"],
+    ["critical", "high", "low"],
     "Findings sorted by severity",
   );
   assert.ok(!detail.includes('<script>alert("summary")</script>'));
@@ -808,7 +913,7 @@ try {
       `Sign-out clears ${name}`,
     );
   console.log(
-    "PASS: standalone runtime; public docs, static analysis tab, agent health, review retry, digest settings, Better Auth GitHub flow, landing, installations, overview, open pull requests and GitHub failure, vulnerabilities, fix priority queue and repository pages, settings and models, admin guard, pagination, review escaping, empty/404/401, expired token, disabled token endpoints, sign-in renewal, sign-in and sign-out actions.",
+    "PASS: standalone runtime; public docs, static analysis tab, agent health, review retry, digest settings, Better Auth GitHub flow, landing, installations, overview, open pull requests and GitHub failure, pull request page, vulnerabilities, fix priority queue and repository pages, settings and models, admin guard, pagination, review escaping, empty/404/401, expired token, disabled token endpoints, sign-in renewal, sign-in and sign-out actions.",
   );
 } catch (error) {
   console.error(output, calls);

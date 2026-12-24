@@ -102,6 +102,12 @@ with open pull requests that have no review or a failed review. The review
 history, 30-day totals, reviews per day, findings by severity, and agent health
 follow. Lists show five rows until expanded. A GitHub failure hides only the open
 pull requests.
+A pull request title opens its page at `/pulls/{installation}/{owner}/{repo}/{number}`.
+The page shows the findings of the succeeded review of the branch head, else of the newest one, how many reviews reported
+each one, and what the review did not check. A message shows newer commits, an active
+review, or a failed review. The API decides who can see the pull request with the
+user token. If GitHub does not answer, the page still shows the stored review.
+See the [pull request page plan](pull-request-page.md) for the next tabs.
 Vulnerability filters run in the browser on the loaded repository page. They stay
 in the URL. The model field suggests the models that the selected agent CLI reports.
 

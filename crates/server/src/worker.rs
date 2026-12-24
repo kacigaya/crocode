@@ -118,6 +118,7 @@ async fn process(state: &AppState, worker: &str, job: db::Job, shutdown: &Cancel
             model,
             agent_ms,
             usage,
+            assessment,
         }) => {
             info!("review succeeded");
             db::finish_review(
@@ -133,6 +134,7 @@ async fn process(state: &AppState, worker: &str, job: db::Job, shutdown: &Cancel
                     input_tokens: usage.input_tokens,
                     cached_input_tokens: usage.cached_input_tokens,
                     output_tokens: usage.output_tokens,
+                    assessment: Some(assessment),
                     ..Default::default()
                 },
             )

@@ -6,7 +6,11 @@ import { getEnv } from "./env";
 
 export async function api<T>(
   path: string,
-  options?: { method?: "GET" | "PATCH" | "POST"; body?: unknown },
+  options?: {
+    method?: "GET" | "PATCH" | "POST";
+    body?: unknown;
+    throwNotFound?: boolean;
+  },
 ): Promise<T> {
   const token = await requireAccessToken();
   try {
@@ -14,7 +18,12 @@ export async function api<T>(
   } catch (error) {
     if (error instanceof ApiError && error.status === 401)
       redirect("/?auth=expired");
-    if (error instanceof ApiError && error.status === 404) notFound();
+    if (
+      error instanceof ApiError &&
+      error.status === 404 &&
+      !options?.throwNotFound
+    )
+      notFound();
     throw error;
   }
 }

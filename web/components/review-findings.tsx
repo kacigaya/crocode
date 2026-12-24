@@ -30,11 +30,21 @@ import {
 import { cn } from "@/lib/utils";
 
 /** Dark diffs use the page color instead of the theme's black. */
-const diffBackground = {
+export const diffBackground = {
   "--diffs-dark-bg": "var(--background)",
 } as React.CSSProperties;
 
-type ThemeType = "system" | "light" | "dark";
+export type ThemeType = "system" | "light" | "dark";
+
+export const diffOptions = (themeType: ThemeType) =>
+  ({
+    theme: DEFAULT_THEMES,
+    themeType,
+    diffStyle: "unified",
+    overflow: "wrap",
+    lineDiffType: "word",
+  }) as const;
+
 type Filter = Severity | "all";
 
 const severityEdge: Record<Severity, string> = {
@@ -155,11 +165,7 @@ function FileFindings({
   }, [path, patch, findings]);
   const options = useMemo<FileDiffOptions<Finding, undefined>>(
     () => ({
-      theme: DEFAULT_THEMES,
-      themeType,
-      diffStyle: "unified",
-      overflow: "wrap",
-      lineDiffType: "word",
+      ...diffOptions(themeType),
       stickyHeader: true,
       // Keeps the sticky path below the mobile top bar.
       unsafeCSS:
@@ -263,7 +269,7 @@ function FindingNote({
 }
 
 /** The suggested change as a diff against the lines it replaces. */
-function Suggestion({
+export function Suggestion({
   path,
   original,
   suggestion,
@@ -284,11 +290,7 @@ function Suggestion({
   );
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
-      theme: DEFAULT_THEMES,
-      themeType,
-      diffStyle: "unified",
-      overflow: "wrap",
-      lineDiffType: "word",
+      ...diffOptions(themeType),
       disableFileHeader: true,
       disableLineNumbers: true,
     }),

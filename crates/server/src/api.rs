@@ -36,6 +36,10 @@ pub fn router() -> Router<AppState> {
         .route("/installations/{id}/reviews", get(list_reviews))
         .route("/installations/{id}/stats", get(installation_stats))
         .route("/installations/{id}/pulls", get(open_pulls))
+        .route(
+            "/installations/{id}/pulls/{owner}/{repo}/{number}",
+            get(installation_pull),
+        )
         .route("/installations/{id}/review-requests", post(request_review))
         .route("/installations/{id}/vulnerabilities", get(vulnerabilities))
         .route("/installations/{id}/app-access", get(app_access))
@@ -434,6 +438,7 @@ struct ReviewQuery {
     /// With `pr`, lists the reviews of one pull request.
     repo: Option<String>,
     pr: Option<i32>,
+    repo_id: Option<i64>,
 }
 
 async fn list_reviews(
@@ -446,7 +451,11 @@ async fn list_reviews(
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let pull = match (q.repo.as_deref(), q.pr) {
         (None, None) => None,
-        (Some(repo), Some(pr)) if github::valid_repo_name(repo) && pr > 0 => Some((repo, pr)),
+        (Some(repo), Some(pr)) if github::valid_repo_name(repo) && pr > 0 => Some(db::PullFilter {
+            repo,
+            repo_id: q.repo_id,
+            number: pr,
+        }),
         _ => {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -602,10 +611,11 @@ async fn request_review(
     let repos = github::user_installation_repos(&client, id)
         .await
         .map_err(github_error)?;
-    if !repos.contains(&body.repo) {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "repository not found"));
-    }
-    let pull = github::user_pull_head(&client, &body.repo, body.number)
+    let repo = repos
+        .iter()
+        .find(|repo| repo.eq_ignore_ascii_case(&body.repo))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "repository not found"))?;
+    let pull = github::user_pull_head(&client, repo, body.number)
         .await
         .map_err(github_error)?;
     if pull.state != "open" {
@@ -619,7 +629,7 @@ async fn request_review(
         &db::NewReview {
             installation_id: id,
             repo_id: pull.base.repo.id,
-            repo_full_name: &body.repo,
+            repo_full_name: repo,
             pr_number: body.number,
             pr_title: &pull.title,
             head_sha: &pull.head.sha,
@@ -639,7 +649,7 @@ async fn request_review(
     };
     state.pulls.remove(&(token.key(), id));
     tracing::info!(
-        repo = %body.repo,
+        repo = %repo,
         number = body.number,
         user = %access.user.login,
         status,
@@ -724,15 +734,54 @@ async fn review_pull(
     if !access.installations.contains_key(&review.installation_id) {
         return Err(not_found());
     }
+    live_pull(
+        &state,
+        &token,
+        &review.repo_full_name,
+        review.pr_number.into(),
+    )
+    .await
+}
+
+async fn installation_pull(
+    State(state): State<AppState>,
+    access: Access,
+    token: UserToken,
+    Path((id, owner, repo, number)): Path<(i64, String, String, i64)>,
+) -> ApiResult<github::PullDetail> {
+    let (installation, _) = load_installation(&state, &access, id).await?;
+    let repo = format!("{owner}/{repo}");
+    let not_found = || ApiError::new(StatusCode::NOT_FOUND, "pull request not found");
+    if !github::valid_repo_name(&repo) || number < 1 {
+        return Err(not_found());
+    }
+    let pull = live_pull(&state, &token, &repo, number).await?;
+    if pull.owner_id != installation.account_id {
+        return Err(not_found());
+    }
+    Ok(pull)
+}
+
+async fn live_pull(
+    state: &AppState,
+    token: &UserToken,
+    repo: &str,
+    number: i64,
+) -> ApiResult<github::PullDetail> {
     let client = state.github.user_client(&token.0).map_err(github_error)?;
-    let pull = github::user_pull(&client, &review.repo_full_name, review.pr_number.into())
+    let pull = github::user_pull(&client, repo, number)
         .await
         .map_err(|err| {
             match err
                 .downcast_ref::<octocrab::Error>()
                 .and_then(github::status_code)
             {
-                Some(403 | 404) => not_found(),
+                Some(403 | 404)
+                    if crate::vulnerabilities::failure_status(&err)
+                        != crate::vulnerabilities::CoverageStatus::RateLimited =>
+                {
+                    ApiError::new(StatusCode::NOT_FOUND, "pull request not found")
+                }
                 _ => github_error(err),
             }
         })?;
@@ -743,11 +792,8 @@ async fn review_pull(
 struct ReviewDetail {
     review: db::ReviewRow,
     summary: Option<String>,
-    findings: Vec<db::FindingRow>,
-    /// PR patches of the files with findings. Empty for older reviews.
-    files: Vec<db::ReviewFileRow>,
-    /// OpenGrep results that the agent received as hints.
-    sast: db::Sast,
+    #[serde(flatten)]
+    contents: db::ReviewContents,
 }
 
 async fn get_review(
@@ -761,13 +807,11 @@ async fn get_review(
     if !access.installations.contains_key(&review.installation_id) {
         return Err(not_found());
     }
-    let (findings, files, sast) = db::review_contents(&state.db, id).await?;
+    let contents = db::review_contents(&state.db, id).await?;
     Ok(Json(ReviewDetail {
         review,
         summary,
-        findings,
-        files,
-        sast,
+        contents,
     }))
 }
 
