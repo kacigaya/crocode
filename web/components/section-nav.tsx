@@ -24,7 +24,7 @@ export function SectionNav({
           render={
             <Link
               href={link.href}
-              prefetch
+              prefetch={link.href.endsWith("/settings") ? undefined : true}
               aria-current={pathname === link.href ? "page" : undefined}
             />
           }
