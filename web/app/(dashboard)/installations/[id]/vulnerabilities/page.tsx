@@ -59,7 +59,7 @@ export default async function VulnerabilitiesPage({
             render={
               <Link
                 href={vulnerabilityPageHref(page, filters, mode)}
-                prefetch
+                prefetch={view === mode ? undefined : true}
                 aria-current={view === mode ? "page" : undefined}
               />
             }
