@@ -41,6 +41,23 @@ The package names match the official [Claude Code install guide](https://code.cl
 OpenCode stays on version 1. Version 2 is a separate upgrade.
 Recheck the CLI flags and security probes when you change these pins.
 
+## CI image builds
+
+`.github/workflows/ci.yml` builds the images on native AMD64 and ARM64 runners. It does not push them.
+The `changes` job selects the images to build:
+
+- Server image: `Dockerfile`, `.dockerignore`, `Cargo.toml`, `Cargo.lock`, `crates/`, or `migrations/` changed.
+- Sandbox image: `docker/sandbox/` changed.
+- Both images: `.github/workflows/ci.yml` changed, or CI cannot find the changed files.
+
+If you add a build input outside these paths, add it to the `changes` job.
+
+A pull request compares with its base. A push to `main` compares with the last commit that passed CI there, so a failed build is not skipped later.
+
+Each image and platform has its own GitHub Actions layer cache. Only runs on `main` write it. A Rust change still runs the full `cargo build`.
+A new commit on a pull request cancels the older CI run.
+Runs on `main` always finish, because a release needs the checks of its commit.
+
 ## Static analysis tools
 
 The sandbox image includes these pinned tools for the [static analysis](../docs/configuration.md#static-analysis) step:
