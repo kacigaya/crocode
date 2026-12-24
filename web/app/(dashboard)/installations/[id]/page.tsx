@@ -1,34 +1,17 @@
-import { AlertTriangle, GitPullRequest, History } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActivityChart } from "@/components/activity-chart";
-import { AgentHealthTable } from "@/components/agent-health";
+import { AgentHealthTable, agentSummary } from "@/components/agent-health";
+import { Disclosure } from "@/components/disclosure";
 import { FindingsBreakdown } from "@/components/findings-breakdown";
 import { OpenPullsTable } from "@/components/open-pulls-table";
-import { StatGrid } from "@/components/page-header";
+import { PullsSection } from "@/components/pulls-section";
 import { ReviewsTable } from "@/components/reviews-table";
-import { severityColor } from "@/components/status-badge";
+import { ShowMore } from "@/components/show-more";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardPanel,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
-import { Meter } from "@/components/ui/meter";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { api, optionalApi } from "@/lib/api";
 import { formatSeconds, validCursor, validInstallationId } from "@/lib/format";
 import {
@@ -37,10 +20,8 @@ import {
   type OpenPull,
   type OpenPulls,
   type Review,
-  SEVERITIES,
   type Stats,
 } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Installation" };
 const requestNotices: Record<string, string> = {
@@ -93,112 +74,68 @@ export default async function InstallationPage({
   const attention =
     pulls?.pulls.filter((p) => !p.review || p.review.status === "failed") ??
     [];
-  const severity = new Map(stats.severity.map((s) => [s.name, s.count]));
-
   const canRequest =
     installation.can_admin &&
     installation.settings.enabled &&
     !installation.suspended;
-  const pullsPanel = (list: OpenPull[], title: string, description: string) =>
-    pulls === null ? (
-      <div className="p-4 sm:p-5">
-        <Alert variant="warning">
-          <AlertTriangle />
-          <AlertTitle>Cannot load open pull requests</AlertTitle>
-          <AlertDescription>
-            GitHub did not answer. Reload the page to try again. Review data is
-            not affected.
-          </AlertDescription>
-        </Alert>
-      </div>
-    ) : list.length === 0 ? (
-      <Empty className="py-10">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <GitPullRequest aria-hidden="true" />
-          </EmptyMedia>
-          <EmptyTitle className="text-base">{title}</EmptyTitle>
-          <EmptyDescription>{description}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    ) : (
-      <OpenPullsTable
-        pulls={list}
-        webUrl={webUrl}
-        installationId={installation.id}
-        canRequest={canRequest}
-      />
+  const pullsTable = (list: OpenPull[]) =>
+    list.length > 0 && (
+      <ShowMore total={list.length}>
+        <OpenPullsTable
+          pulls={list}
+          webUrl={webUrl}
+          installationId={installation.id}
+          canRequest={canRequest}
+        />
+      </ShowMore>
     );
+  const openCount = pulls
+    ? `${pulls.pulls.length}${pulls.truncated ? "+" : ""}`
+    : "";
+  const figures = [
+    {
+      label: "Reviews",
+      value: stats.reviews,
+      hint:
+        stats.in_progress > 0
+          ? `${stats.in_progress} queued or running`
+          : `${stats.pull_requests} pull ${stats.pull_requests === 1 ? "request" : "requests"} in ${stats.repositories} ${stats.repositories === 1 ? "repository" : "repositories"}`,
+    },
+    {
+      label: "Succeeded",
+      value: finished
+        ? `${Math.round((stats.succeeded / finished) * 100)}%`
+        : "–",
+      hint: `${stats.succeeded} of ${finished} finished`,
+    },
+    {
+      label: "Median review time",
+      value: formatSeconds(stats.median_duration_secs) ?? "–",
+      hint: "From push to result",
+    },
+    {
+      label: "Findings",
+      value: stats.findings,
+      hint: `${stats.published} posted on GitHub`,
+    },
+  ];
+  const summary = agentSummary(agents);
+  const olderLink = reviews.length === PAGE_SIZE && oldest && (
+    <Button
+      variant="outline"
+      size="sm"
+      render={
+        <Link
+          href={`/installations/${id}?${new URLSearchParams({ before: oldest })}#reviews`}
+        />
+      }
+    >
+      Load older reviews
+    </Button>
+  );
 
   return (
-    <>
-      <StatGrid
-        label={`Review statistics, last ${stats.days} days`}
-        className="lg:grid-cols-5"
-        stats={[
-          {
-            label: "Open pull requests",
-            value: pulls
-              ? `${pulls.pulls.length}${pulls.truncated ? "+" : ""}`
-              : "–",
-            hint: pulls
-              ? attention.length > 0
-                ? `${attention.length} need attention`
-                : "None need attention"
-              : "GitHub did not answer",
-          },
-          {
-            label: `Reviews, ${stats.days} days`,
-            value: stats.reviews,
-            hint: `${stats.pull_requests} pull ${stats.pull_requests === 1 ? "request" : "requests"} in ${stats.repositories} ${stats.repositories === 1 ? "repository" : "repositories"}`,
-          },
-          {
-            label: "Success rate",
-            value: finished
-              ? `${Math.round((stats.succeeded / finished) * 100)}%`
-              : "–",
-            extra: finished > 0 && (
-              <Meter
-                value={stats.succeeded}
-                max={finished}
-                aria-label="Succeeded reviews"
-                className="[&_[data-slot=meter-indicator]]:bg-success [&_[data-slot=meter-track]]:h-1.5 [&_[data-slot=meter-track]]:rounded-full"
-              />
-            ),
-            hint: `${stats.succeeded} of ${finished} finished`,
-          },
-          {
-            label: `Findings, ${stats.days} days`,
-            value: stats.findings,
-            extra: stats.findings > 0 && (
-              <div
-                aria-hidden="true"
-                className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
-              >
-                {SEVERITIES.map((s) =>
-                  severity.get(s) ? (
-                    <div
-                      key={s}
-                      className={cn("h-full", severityColor[s])}
-                      style={{ flexGrow: severity.get(s) }}
-                    />
-                  ) : null,
-                )}
-              </div>
-            ),
-            hint: `${stats.published} posted on GitHub`,
-          },
-          {
-            label: "Median review time",
-            value: formatSeconds(stats.median_duration_secs) ?? "–",
-            hint:
-              stats.in_progress > 0
-                ? `${stats.in_progress} queued or running`
-                : "From push to result",
-          },
-        ]}
-      />
-
+    <div className="space-y-14">
       {request_error && requestErrors[request_error] && (
         <Alert variant="error" role="alert">
           <AlertDescription>{requestErrors[request_error]}</AlertDescription>
@@ -210,166 +147,156 @@ export default async function InstallationPage({
         </Alert>
       )}
 
-      <Card render={<section aria-labelledby="work-title" />} className="overflow-hidden">
-        <h2 id="work-title" className="sr-only">
-          Pull requests and reviews
+      {pulls === null ? (
+        <Alert variant="warning">
+          <AlertTriangle aria-hidden="true" />
+          <AlertTitle>Cannot load open pull requests</AlertTitle>
+          <AlertDescription>
+            GitHub did not answer. Reload the page to try again. Review data is
+            not affected.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <PullsSection
+          openCount={openCount}
+          attention={{
+            title:
+              pulls.pulls.length === 0
+                ? "No open pull requests"
+                : attention.length === 0
+                  ? "Nothing needs attention"
+                  : `${attention.length} pull ${attention.length === 1 ? "request needs" : "requests need"} attention`,
+            description:
+              pulls.pulls.length === 0
+                ? `Open a pull request in a repository of ${installation.account_login}. CroCode reviews it when reviews are on.`
+                : attention.length === 0
+                  ? "Every open pull request has a review that did not fail."
+                  : "They have no review, or the review failed.",
+            content: pullsTable(attention),
+          }}
+          open={{
+            title: `${openCount} open pull ${openCount === "1" ? "request" : "requests"}`,
+            description: pulls.truncated
+              ? `GitHub returned the ${pulls.pulls.length} most recently updated pull requests that you can access.`
+              : "Live from GitHub, last updated first, with the newest CroCode review of each.",
+            content: pullsTable(pulls.pulls),
+          }}
+        />
+      )}
+
+      <section
+        id="reviews"
+        aria-labelledby="reviews-title"
+        className="scroll-mt-20 space-y-2 md:scroll-mt-6"
+      >
+        <h2 id="reviews-title" className="text-lg font-semibold">
+          {before ? "Older reviews" : "Recent reviews"}
         </h2>
-        <Tabs defaultValue={before ? "reviews" : "attention"} className="gap-0">
-          <TabsList
-            variant="underline"
-            className="w-full max-w-full justify-start overflow-x-auto border-b px-2 sm:px-3"
-          >
-            <TabsTab value="attention" className="grow-0">
-              Needs attention
-              <span className="tabular-nums text-muted-foreground">
-                {pulls ? attention.length : "–"}
-              </span>
-            </TabsTab>
-            <TabsTab value="open" className="grow-0">
-              All open
-              <span className="tabular-nums text-muted-foreground">
-                {pulls ? `${pulls.pulls.length}${pulls.truncated ? "+" : ""}` : "–"}
-              </span>
-            </TabsTab>
-            <TabsTab value="reviews" className="grow-0">
-              {before ? "Older reviews" : "Recent reviews"}
-            </TabsTab>
-          </TabsList>
-          <TabsPanel value="attention" keepMounted>
-            {pullsPanel(
-              attention,
-              "Nothing needs attention",
-              "Every open pull request has a review that did not fail.",
+        {reviews.length === 0 ? (
+          <div className="space-y-3">
+            <p className="text-pretty text-sm text-muted-foreground">
+              {before
+                ? `No older reviews. CroCode keeps reviews for ${stats.days} days.`
+                : installation.settings.enabled
+                  ? "No reviews yet. Open or update a pull request in a repository where the app is installed."
+                  : "No reviews yet. Reviews are off. Turn them on in Settings to review new pull requests."}
+            </p>
+            {!before && !installation.settings.enabled && (
+              <Button
+                variant="outline"
+                size="sm"
+                render={<Link href={`/installations/${id}/settings`} />}
+              >
+                Open settings
+              </Button>
             )}
-            {pulls && pulls.pulls.length > 0 && (
-              <CardFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                Open pull requests with no review or a failed review. Live from
-                GitHub, last updated first.
-              </CardFooter>
-            )}
-          </TabsPanel>
-          <TabsPanel value="open" keepMounted>
-            {pullsPanel(
-              pulls?.pulls ?? [],
-              "No open pull requests",
-              `Open a pull request in a repository of ${installation.account_login}. CroCode reviews it when reviews are on.`,
-            )}
-            {pulls && pulls.pulls.length > 0 && (
-              <CardFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                {pulls.truncated
-                  ? `GitHub returned the ${pulls.pulls.length} most recently updated pull requests that you can access.`
-                  : "Live from GitHub, last updated first, with the newest CroCode review of each."}
-              </CardFooter>
-            )}
-          </TabsPanel>
-          <TabsPanel value="reviews" keepMounted>
-            {reviews.length === 0 ? (
-              <Empty className="py-10">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <History aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle className="text-base">
-                    {before ? "No older reviews" : "No reviews yet"}
-                  </EmptyTitle>
-                  <EmptyDescription>
-                    {before
-                      ? `CroCode keeps reviews for ${stats.days} days.`
-                      : installation.settings.enabled
-                        ? "Open or update a pull request in a repository where the app is installed."
-                        : "Reviews are off. Turn them on in Settings to review new pull requests."}
-                  </EmptyDescription>
-                </EmptyHeader>
-                {!before && !installation.settings.enabled && (
-                  <EmptyContent>
-                    <Button
-                      variant="outline"
-                      render={<Link href={`/installations/${id}/settings`} />}
-                    >
-                      Open settings
-                    </Button>
-                  </EmptyContent>
-                )}
-              </Empty>
-            ) : (
-              <ReviewsTable reviews={reviews} />
-            )}
-            {((reviews.length === PAGE_SIZE && oldest) || before) && (
-              <CardFooter className="flex-row flex-wrap gap-2 border-t px-4 py-3 sm:px-5">
-                {before && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    render={<Link href={`/installations/${id}`} />}
-                  >
-                    Back to latest
-                  </Button>
-                )}
-                {reviews.length === PAGE_SIZE && oldest && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  render={
-                    <Link
-                      href={`/installations/${id}?${new URLSearchParams({ before: oldest })}`}
-                    />
-                  }
-                >
-                  Load older reviews
-                </Button>
-                )}
-              </CardFooter>
-            )}
-          </TabsPanel>
-        </Tabs>
-      </Card>
+          </div>
+        ) : before ? (
+          <div className="-mx-2.5">
+            <ReviewsTable reviews={reviews} />
+          </div>
+        ) : (
+          <ShowMore total={reviews.length} after={olderLink}>
+            <ReviewsTable reviews={reviews} />
+          </ShowMore>
+        )}
+        {before && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              render={<Link href={`/installations/${id}`} />}
+            >
+              Back to latest
+            </Button>
+            {olderLink}
+          </div>
+        )}
+      </section>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Card>
-          <CardHeader className="p-4 pb-3 sm:p-5 sm:pb-3">
-            <CardTitle render={<h2 />} className="text-sm">
-              Reviews per day
-            </CardTitle>
-            <CardDescription>
-              Last {stats.days} days, in UTC. Red shows failed reviews.
-            </CardDescription>
-          </CardHeader>
-          <CardPanel className="p-4 pt-0 sm:p-5 sm:pt-0">
+      <section aria-labelledby="activity-title" className="space-y-6">
+        <h2 id="activity-title" className="text-lg font-semibold">
+          Last {stats.days} days
+        </h2>
+        <dl className="grid grid-cols-2 gap-6 lg:grid-cols-4">
+          {figures.map((figure) => (
+            <div key={figure.label}>
+              <dt className="text-sm text-muted-foreground">{figure.label}</dt>
+              <dd className="text-2xl font-semibold tabular-nums">
+                {figure.value}
+              </dd>
+              <dd className="text-xs tabular-nums text-muted-foreground">
+                {figure.hint}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="grid items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="min-w-0 space-y-5">
+            <h3 className="text-sm font-medium">Reviews per day (UTC)</h3>
             <ActivityChart daily={stats.daily} />
-          </CardPanel>
-        </Card>
-        <Card>
-          <CardHeader className="p-4 pb-3 sm:p-5 sm:pb-3">
-            <CardTitle render={<h2 />} className="text-sm">
-              Findings by severity
-            </CardTitle>
-            <CardDescription>
-              Last {stats.days} days.
-            </CardDescription>
-          </CardHeader>
-          <CardPanel className="p-4 pt-0 sm:p-5 sm:pt-0">
+          </div>
+          <div className="min-w-0 space-y-3">
+            <h3 className="text-sm font-medium">Findings by severity</h3>
             <FindingsBreakdown stats={stats} />
-          </CardPanel>
-        </Card>
-      </div>
+          </div>
+        </div>
+      </section>
 
-      <Card className="overflow-hidden">
-        <CardHeader className="border-b p-4 sm:p-5">
-          <CardTitle render={<h2 />} className="text-sm">
-            Agents
-          </CardTitle>
-          <CardDescription>
+      <section aria-labelledby="agents-title">
+        <Disclosure
+          summary={
+            <>
+              <h2 id="agents-title" className="text-lg font-semibold">
+                Agents
+              </h2>
+              {summary.available && (
+                <span className="text-muted-foreground">
+                  {summary.available}
+                </span>
+              )}
+              {summary.unavailable && (
+                <span className="text-destructive-foreground">
+                  {summary.unavailable}
+                </span>
+              )}
+            </>
+          }
+        >
+          <p className="mb-2 max-w-prose text-pretty text-sm text-muted-foreground">
             Harness is the last model list check in the sandbox. It does not
             test credentials. Usage covers the last {stats.days} days, as each
             CLI reports it.
-          </CardDescription>
-        </CardHeader>
-        <AgentHealthTable
-          agents={agents}
-          usage={stats.agents ?? []}
-          days={stats.days}
-        />
-      </Card>
-    </>
+          </p>
+          <div className="-mx-2.5">
+            <AgentHealthTable
+              agents={agents}
+              usage={stats.agents ?? []}
+              days={stats.days}
+            />
+          </div>
+        </Disclosure>
+      </section>
+    </div>
   );
 }

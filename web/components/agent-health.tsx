@@ -26,6 +26,21 @@ export function agentRows(agents: Agents | null, usage: AgentUsage[]) {
   }));
 }
 
+const names = new Intl.ListFormat("en");
+
+/** One sentence for the working agents and one for the unavailable ones. */
+export function agentSummary(agents: Agents | null) {
+  const sentence = (available: boolean) => {
+    const list = (agents?.agents ?? []).filter(
+      (name) => agents?.health?.[name]?.available === available,
+    );
+    return list.length === 0
+      ? null
+      : `${names.format(list)} ${list.length === 1 ? "is" : "are"} ${available ? "available" : "unavailable"}.`;
+  };
+  return { available: sentence(true), unavailable: sentence(false) };
+}
+
 function Harness({
   enabled,
   health,
@@ -69,7 +84,7 @@ export function AgentHealthTable({
   const rows = agentRows(agents, usage);
   if (rows.length === 0)
     return (
-      <p className="p-4 text-sm text-muted-foreground">
+      <p className="px-2.5 text-sm text-muted-foreground">
         No agents are enabled on this server.
       </p>
     );

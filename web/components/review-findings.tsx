@@ -15,7 +15,6 @@ import { useMemo, useState } from "react";
 import { severityColor, StatusBadge } from "@/components/status-badge";
 import { useIsDark } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -29,6 +28,11 @@ import {
   type Severity,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+/** Dark diffs use the page color instead of the theme's black. */
+const diffBackground = {
+  "--diffs-dark-bg": "var(--background)",
+} as React.CSSProperties;
 
 type ThemeType = "system" | "light" | "dark";
 type Filter = Severity | "all";
@@ -156,21 +160,21 @@ function FileFindings({
       diffStyle: "unified",
       overflow: "wrap",
       lineDiffType: "word",
+      stickyHeader: true,
+      // Keeps the sticky path below the mobile top bar.
+      unsafeCSS:
+        "@media (max-width: 47.99rem) { [data-diffs-header][data-sticky] { top: 3.5rem } }",
     }),
     [themeType],
   );
 
   return (
-    <Card
-      render={<section />}
-      id={id}
-      aria-label={path}
-      className="scroll-mt-20 overflow-hidden"
-    >
+    <section id={id} aria-label={path} className="scroll-mt-20 pb-4 md:scroll-mt-4">
       {full !== null && annotations.length > 0 ? (
         <PatchDiff
           patch={full}
           options={options}
+          style={diffBackground}
           lineAnnotations={annotations}
           renderAnnotation={(annotation) => (
             <FindingNote
@@ -202,7 +206,7 @@ function FileFindings({
           ))}
         </ol>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -295,7 +299,12 @@ function Suggestion({
       <figcaption className="border-b bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">
         Suggested change
       </figcaption>
-      <MultiFileDiff oldFile={oldFile} newFile={newFile} options={options} />
+      <MultiFileDiff
+        oldFile={oldFile}
+        newFile={newFile}
+        options={options}
+        style={diffBackground}
+      />
     </figure>
   );
 }

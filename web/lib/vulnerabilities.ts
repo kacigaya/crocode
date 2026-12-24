@@ -90,10 +90,10 @@ export function matchesVulnerability(
 export function vulnerabilityPageHref(
   page: number,
   filters: VulnerabilityFilters,
-  view: VulnerabilityView = "repositories",
+  view: VulnerabilityView = "priority",
 ): string {
   const query = new URLSearchParams({ page: String(page) });
-  if (view === "priority") query.set("view", view);
+  if (view === "repositories") query.set("view", view);
   for (const [key, value] of Object.entries(filters)) {
     if (
       value &&

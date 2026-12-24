@@ -466,23 +466,29 @@ try {
   assert.match(vulnerabilities, /GHSA-without-cve/);
   assert.match(vulnerabilities, /2.0.0/);
   assert.match(vulnerabilities, /Not supplied/);
-  assert.match(vulnerabilities, /Some repositories could not be checked/);
-  assert.match(vulnerabilities, /No open Dependabot alerts reported/);
+  assert.match(vulnerabilities, /1(<!-- -->)? (<!-- -->)?repository(<!-- -->)? could not be checked/);
   assert.match(vulnerabilities, /Next repositories/);
   assert.ok(vulnerabilities.includes("&lt;script&gt;untrusted-advisory&lt;/script&gt;"));
   assert.ok(!vulnerabilities.includes("<script>untrusted-advisory</script>"));
   assert.ok(!vulnerabilities.includes(token));
-  assert.match(vulnerabilities, /Security coverage/);
+  assert.match(vulnerabilities, /Repository security coverage/);
+  assert.match(vulnerabilities, /Exploit chance/);
+  assert.match(vulnerabilities, /0\.05%/);
+  assert.match(vulnerabilities, /Unknown/);
+  assert.match(vulnerabilities, /2(<!-- -->)? open(<!-- -->)? (<!-- -->)?alerts/);
   assert.match(vulnerabilities, /Access denied/);
   assert.match(vulnerabilities, /No successful read recorded/);
   const filtered = await (await get("/installations/123/vulnerabilities?severity=critical&scope=runtime&fix=available")).text();
   assert.match(filtered, /CVE-2026-1234/);
-  assert.ok(!filtered.includes("GHSA-without-cve"));
-  assert.match(filtered, /1 matching alert from/);
+  // The browser gets every alert on the page and filters them, so match the
+  // rendered rows only.
+  assert.ok(!filtered.includes(">GHSA-without-cve<"));
+  assert.match(filtered, /1 of 2 alerts match/);
+  assert.match(filtered, /More filters(<!-- -->)? \(2\)/);
   assert.match(filtered, /acme\/denied/); // Coverage stays visible while filtering.
   assert.match(filtered, /page=2&amp;severity=critical&amp;scope=runtime&amp;fix=available/);
   const noMatches = await (await get("/installations/123/vulnerabilities?q=not-a-match")).text();
-  assert.match(noMatches, /No alerts match these filters on this repository page/);
+  assert.match(noMatches, /No alerts match these filters/);
   assert.match(noMatches, /acme\/denied/);
   const lastRepoPage = await (await get("/installations/123/vulnerabilities?page=2")).text();
   assert.match(lastRepoPage, /Previous repositories/);
@@ -493,25 +499,15 @@ try {
   vulnerabilitiesFail = true;
   assert.match(await (await get("/installations/123/vulnerabilities")).text(), /Cannot load vulnerabilities/);
   vulnerabilitiesFail = false;
-  console.log("Checking fix priority queue");
-  const priority = await (await get("/installations/123/vulnerabilities?view=priority")).text();
-  assert.match(priority, /Fix priority queue/);
-  assert.match(priority, /Exploit probability/);
-  assert.match(priority, /0.05%/);
-  assert.match(priority, /Unknown/);
-  assert.match(priority, /The queue is incomplete/);
-  assert.match(priority, /name="view"[^>]*value="priority"/);
-  assert.match(priority, /page=2&amp;view=priority/);
-  assert.ok(!priority.includes("<script>untrusted-advisory</script>"));
-  const filteredQueue = await (await get("/installations/123/vulnerabilities?view=priority&severity=critical")).text();
-  assert.match(filteredQueue, /CVE-2026-1234/);
-  assert.ok(!filteredQueue.includes("GHSA-without-cve"));
-  assert.match(filteredQueue, /page=2&amp;view=priority&amp;severity=critical/);
-  const emptyQueue = await (await get("/installations/123/vulnerabilities?view=priority&q=not-a-match")).text();
-  assert.match(emptyQueue, /No alerts match these filters on this repository page/);
-  vulnerabilitiesFail = true;
-  assert.match(await (await get("/installations/123/vulnerabilities?view=priority")).text(), /Cannot load the priority queue/);
-  vulnerabilitiesFail = false;
+  console.log("Checking alerts by repository");
+  const grouped = await (await get("/installations/123/vulnerabilities?view=repositories")).text();
+  assert.match(grouped, /Alerts in acme\/api/);
+  assert.match(grouped, /No open Dependabot alerts reported in/);
+  assert.match(grouped, /page=2&amp;view=repositories/);
+  assert.ok(!grouped.includes("<script>untrusted-advisory</script>"));
+  const filteredGroups = await (await get("/installations/123/vulnerabilities?view=repositories&severity=critical")).text();
+  assert.ok(!filteredGroups.includes(">GHSA-without-cve<"));
+  assert.match(filteredGroups, /page=2&amp;view=repositories&amp;severity=critical/);
   console.log("Checking settings");
   const invalidSettings = await (await get("/installations/123/settings?error=digest_url")).text();
   assert.match(invalidSettings, /id="settings-error"/);
@@ -610,6 +606,7 @@ try {
   const detail = await response.text();
   assert.equal(response.status, 200, "A hidden GitHub pull request keeps the page");
   assert.match(detail, /This review/);
+  assert.match(detail, /2 findings, 1 high/);
   assert.ok(
     calls.some((call) => call.includes("repo=acme%2Fapi") && call.includes("pr=42")),
   );

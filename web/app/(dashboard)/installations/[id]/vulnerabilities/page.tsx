@@ -1,22 +1,15 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { VulnerabilityFiltersForm } from "@/components/vulnerability-filters";
+import { VulnerabilityAlerts } from "@/components/vulnerability-alerts";
 import { VulnerabilityCoverage } from "@/components/vulnerability-coverage";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { optionalApi } from "@/lib/api";
+import { validInstallationId } from "@/lib/format";
+import type { VulnerabilityReport } from "@/lib/types";
 import {
   parseVulnerabilityFilters,
   vulnerabilityPageHref,
 } from "@/lib/vulnerabilities";
-import { VulnerabilityPriorityQueue } from "@/components/vulnerability-priority-queue";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@/components/ui/segmented-control";
-import { VulnerabilitiesPanel } from "@/components/vulnerabilities-panel";
-import { Button } from "@/components/ui/button";
-import { optionalApi } from "@/lib/api";
-import { validInstallationId } from "@/lib/format";
-import type { VulnerabilityReport } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Vulnerabilities",
@@ -34,7 +27,8 @@ export default async function VulnerabilitiesPage({
   const search = await searchParams;
   const { page: value } = search;
   const filters = parseVulnerabilityFilters(search);
-  const view = search.view === "priority" ? "priority" : "repositories";
+  const view =
+    search.view === "repositories" ? "repositories" : "priority";
   if (
     !validInstallationId(id) ||
     (value !== undefined &&
@@ -49,74 +43,25 @@ export default async function VulnerabilitiesPage({
   const webUrl = (
     process.env.GITHUB_WEB_URL?.trim() || "https://github.com"
   ).replace(/\/$/, "");
+  if (report === null)
+    return (
+      <Alert variant="warning">
+        <AlertTitle>Cannot load vulnerabilities</AlertTitle>
+        <AlertDescription>
+          GitHub did not return the repository list. Reload this page to try
+          again.
+        </AlertDescription>
+      </Alert>
+    );
   return (
-    <>
-      {report && <VulnerabilityCoverage report={report} webUrl={webUrl} />}
-      <SegmentedControl aria-label="Vulnerability view" render={<nav />}>
-        {(["repositories", "priority"] as const).map((mode) => (
-          <SegmentedControlItem
-            key={mode}
-            render={
-              <Link
-                href={vulnerabilityPageHref(page, filters, mode)}
-                prefetch={view === mode ? undefined : true}
-                aria-current={view === mode ? "page" : undefined}
-              />
-            }
-          >
-            {mode === "priority" ? "Fix priority queue" : "By repository"}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
-      <VulnerabilityFiltersForm
-        key={vulnerabilityPageHref(page, filters, view)}
-        filters={filters}
-        page={page}
-        view={view}
-      />
-      {view === "priority" ? (
-        <VulnerabilityPriorityQueue
-          report={report}
-          webUrl={webUrl}
-          filters={filters}
-        />
-      ) : (
-        <VulnerabilitiesPanel
-          report={report}
-          webUrl={webUrl}
-          filters={filters}
-        />
-      )}
-      <nav
-        aria-label="Repository pages"
-        className="flex flex-wrap items-center gap-3"
-      >
-        {page > 1 && (
-          <Button
-            variant="outline"
-            render={
-              <Link href={vulnerabilityPageHref(page - 1, filters, view)} />
-            }
-          >
-            Previous repositories
-          </Button>
-        )}
-        <span className="text-sm text-muted-foreground tabular-nums">
-          Repository page {page}
-        </span>
-        {report?.next_page && (
-          <Button
-            variant="outline"
-            render={
-              <Link
-                href={vulnerabilityPageHref(report.next_page, filters, view)}
-              />
-            }
-          >
-            Next repositories
-          </Button>
-        )}
-      </nav>
-    </>
+    <VulnerabilityAlerts
+      key={vulnerabilityPageHref(page, filters, view)}
+      report={report}
+      webUrl={webUrl}
+      page={page}
+      initialFilters={filters}
+      initialView={view}
+      coverage={<VulnerabilityCoverage report={report} webUrl={webUrl} />}
+    />
   );
 }

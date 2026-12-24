@@ -203,13 +203,13 @@ describe("fix priority queue", () => {
       ),
     ).toEqual([]);
   });
-  test("preserves priority view and filters in page links", () => {
+  test("preserves the repository view and filters in page links", () => {
     const url = vulnerabilityPageHref(
       2,
       parseVulnerabilityFilters({ q: "all", fix: "available" }),
-      "priority",
+      "repositories",
     );
-    expect(new URLSearchParams(url.slice(1)).get("view")).toBe("priority");
+    expect(new URLSearchParams(url.slice(1)).get("view")).toBe("repositories");
     expect(new URLSearchParams(url.slice(1)).get("q")).toBe("all");
     expect(new URLSearchParams(url.slice(1)).get("fix")).toBe("available");
     expect(

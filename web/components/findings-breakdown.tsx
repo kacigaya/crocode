@@ -47,9 +47,9 @@ export function FindingsBreakdown({ stats }: { stats: Stats }) {
       </table>
       {stats.categories.length > 0 && (
         <div>
-          <h3 className="text-xs font-medium text-muted-foreground">
+          <h4 className="text-xs font-medium text-muted-foreground">
             Top categories
-          </h3>
+          </h4>
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {stats.categories.map((category) => (
               <li

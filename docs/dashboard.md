@@ -97,10 +97,13 @@ Each installation has Overview, Vulnerabilities, and Settings tabs. The browser
 loads Overview and Vulnerabilities in the background, so a switch is immediate.
 These tabs can show data up to five minutes old. Reload the page for current data.
 Settings loads on each visit, so a save cannot overwrite newer settings with old
-values from a prefetched form. The overview shows
-30-day review totals, open pull requests from GitHub, reviews per day, findings
-by severity, and the review history. A GitHub failure hides only the open pull
-requests. The model field suggests the models that the selected agent CLI reports.
+values from a prefetched form. The overview starts
+with open pull requests that have no review or a failed review. The review
+history, 30-day totals, reviews per day, findings by severity, and agent health
+follow. Lists show five rows until expanded. A GitHub failure hides only the open
+pull requests.
+Vulnerability filters run in the browser on the loaded repository page. They stay
+in the URL. The model field suggests the models that the selected agent CLI reports.
 
 Settings saves check `can_admin` again on the server. They validate the selected
 agent against `/api/v1/agents`. An empty model becomes `null`.
