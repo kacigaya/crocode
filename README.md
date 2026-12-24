@@ -9,10 +9,10 @@ Codex, or OpenCode. It posts inline comments with severity and suggested fixes.
 You can use a [Claude or ChatGPT subscription](#agents) without an API key.
 
 <p align="center">
-  <a href="https://www.rust-lang.org/"><img alt="Rust 1.89 or newer" src="https://shieldcn.dev/badge/Rust-1.89%2B-dea584.svg?variant=secondary&amp;logo=rust"></a>
-  <a href="https://nextjs.org/"><img alt="Next.js 16" src="https://shieldcn.dev/badge/Next.js-16-000000.svg?variant=secondary&amp;logo=nextdotjs"></a>
-  <a href="docker-compose.yml"><img alt="Docker Compose" src="https://shieldcn.dev/badge/Docker_Compose.svg?variant=secondary&amp;logo=docker"></a>
-  <a href="https://github.com/kacigaya/crocode/blob/main/LICENSE"><img alt="Apache 2.0 License" src="https://shieldcn.dev/github/license/kacigaya/crocode.svg?variant=secondary"></a>
+  <a href="https://www.rust-lang.org/"><img alt="Rust 1.89 or newer" src="https://shieldcn.dev/badge/Rust-1.89%2B-dea584.svg?variant=branded&amp;logo=rust"></a>
+  <a href="https://nextjs.org/"><img alt="Next.js 16" src="https://shieldcn.dev/badge/Next.js-16-000000.svg?variant=branded&amp;logo=nextdotjs"></a>
+  <a href="docker-compose.yml"><img alt="Docker Compose" src="https://shieldcn.dev/badge/Docker_Compose.svg?variant=branded&amp;logo=docker&amp;color=1D63ED"></a>
+  <a href="https://github.com/kacigaya/crocode/blob/main/LICENSE"><img alt="Apache 2.0 License" src="https://shieldcn.dev/github/license/kacigaya/crocode.svg?variant=branded&amp;color=ffffff&amp;logoColor=18181b"></a>
 </p>
 
 <p align="center">
