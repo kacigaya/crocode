@@ -571,6 +571,7 @@ pub struct Verdict {
     icon: &'static str,
     label: &'static str,
     recommendation: String,
+    files: String,
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -631,6 +632,7 @@ fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -
         icon,
         label,
         recommendation,
+        files: format!("{}/{} files", coverage.included, coverage.total),
     }
 }
 
@@ -1072,6 +1074,19 @@ fn with_icons(text: &str) -> String {
     text
 }
 
+fn merge_status(table: &str) -> String {
+    let rows: Vec<String> = table
+        .lines()
+        .map(|line| match line.splitn(3, " | ").collect::<Vec<_>>()[..] {
+            ["| Check", "Status", _] => "| Check | Result |".into(),
+            ["| ---", "---", _] => "| --- | --- |".into(),
+            [check, status, result] => format!("{check} | {status}. {result}"),
+            _ => line.to_owned(),
+        })
+        .collect();
+    rows.join("\n")
+}
+
 fn permalink(repo: &str, head_sha: &str, f: &Finding) -> String {
     let mut path = String::new();
     for byte in f.path.bytes() {
@@ -1093,6 +1108,7 @@ fn verdict_line(report: &Report<'_>, findings: &[Finding]) -> String {
         icon: name,
         label,
         recommendation,
+        files,
         ..
     } = &report.verdict;
     let mut line = format!("> {} **{label}**", icon(name));
@@ -1112,17 +1128,14 @@ fn verdict_line(report: &Report<'_>, findings: &[Finding]) -> String {
             count(report.repeated, "earlier finding")
         ));
     }
+    if *name == "passed" {
+        return format!("{line} in {files}\n\n");
+    }
     format!("{line}\n>\n> {recommendation}\n\n")
 }
 
 pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool) -> String {
-    const SHOWN: [&str; 5] = [
-        "",
-        "Summary",
-        "Confidence",
-        "Checks not run (agent report)",
-        "Merge recommendation",
-    ];
+    const SHOWN: [&str; 4] = ["", "Summary", "Confidence", "Merge recommendation"];
     let sections = sections(report.summary);
     let section = |title: &str| {
         sections
@@ -1135,15 +1148,6 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
     if let Some(text) = section("") {
         body.push_str(&format!("{text}\n\n"));
     }
-    if let Some(text) = section("Summary") {
-        let single = text.lines().count() == 1;
-        let text = if single {
-            text.trim_start_matches("- ")
-        } else {
-            text
-        };
-        body.push_str(&format!("{text}\n\n"));
-    }
     if let Some(text) = section("Confidence") {
         let text = text.trim_start_matches("- ");
         match parse_confidence(text) {
@@ -1154,20 +1158,33 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
             None => body.push_str(&format!("{text}\n\n")),
         }
     }
-    if let Some(text) = section("Checks not run (agent report)")
-        .filter(|text| *text != format!("- {}", finding::NO_GAPS_REPORTED))
-    {
-        let n = text.lines().filter(|line| line.starts_with("- ")).count();
-        body.push_str(&format!(
-            "{} **Checks not run ({n}, agent report)**\n\n{text}\n\n",
-            icon("skipped")
-        ));
+    if let Some(text) = section("Summary") {
+        let single = text.lines().count() == 1;
+        let text = if single {
+            text.trim_start_matches("- ")
+        } else {
+            text
+        };
+        body.push_str(&format!("{text}\n\n"));
     }
 
-    let details: String = sections
+    let no_gaps = format!("- {}", finding::NO_GAPS_REPORTED);
+    let worker = "Worker checks";
+    let mut detailed: Vec<_> = sections
         .iter()
-        .filter(|(title, _)| !SHOWN.contains(title))
-        .map(|(title, text)| format!("#### {title}\n\n{}\n\n", with_icons(text)))
+        .filter(|(title, text)| !SHOWN.contains(title) && *text != no_gaps)
+        .collect();
+    detailed.sort_by_key(|(title, _)| *title != worker);
+    let details: String = detailed
+        .into_iter()
+        .map(|(title, text)| {
+            let text = if *title == worker {
+                with_icons(&merge_status(text))
+            } else {
+                with_icons(text)
+            };
+            format!("#### {title}\n\n{text}\n\n")
+        })
         .collect();
     let short_sha: String = report.head_sha.chars().take(7).collect();
     let mut tail = String::new();
@@ -1756,7 +1773,7 @@ mod tests {
 
     #[test]
     fn github_layout_leads_with_the_verdict_and_keeps_limits_visible() {
-        let summary = "#### Summary\n\n- Review.\n\n#### Checks performed (agent report)\n\n- Read tests.\n\n#### Checks not run (agent report)\n\n- Unit tests.\n\n#### Confidence\n\n- **Confidence:** 70/100 (agent estimate). Read callers.\n\n#### Worker checks\n\n| Check | Status |\n| --- | --- |\n| OpenGrep | 🟡 Timed out |\n\n#### Merge recommendation\n\n> **🟡 Manual review needed**";
+        let summary = "#### Summary\n\n- Review.\n\n#### Checks performed (agent report)\n\n- Read tests.\n\n#### Checks not run (agent report)\n\n- Unit tests.\n\n#### Confidence\n\n- **Confidence:** 70/100 (agent estimate). Read callers.\n\n#### Worker checks\n\n| Check | Status | Result |\n| --- | --- | --- |\n| OpenGrep | 🟡 Timed out | No results. |\n\n#### Merge recommendation\n\n> **🟡 Manual review needed**";
         let review = finding::Validated::default();
         let verdict = assess(&review, &full(1), "timed_out");
         let body = review_body(
@@ -1776,16 +1793,17 @@ mod tests {
             "{} **70/100 confidence** · agent estimate\nRead callers.",
             confidence_bar(70)
         )));
-        assert!(body.contains(&format!(
-            "{} **Checks not run (1, agent report)**",
-            icon("skipped")
-        )));
-        assert!(position("\nReview.\n") < position("**70/100 confidence**"));
+        assert!(position("**70/100 confidence**") < position("\nReview.\n"));
+        assert!(position("\nReview.\n") < position("<summary>Review details</summary>"));
         assert!(position("Review these gaps manually") < position("**70/100 confidence**"));
-        assert!(position("**70/100 confidence**") < position("- Unit tests."));
-        assert!(position("- Unit tests.") < position("<summary>Review details</summary>"));
-        assert!(position("<summary>Review details</summary>") < position("- Read tests."));
-        assert!(body.contains(&format!("| OpenGrep | {} Timed out |", icon("timeout"))));
+        assert!(position("**70/100 confidence**") < position("<summary>Review details</summary>"));
+        assert!(position("<summary>Review details</summary>") < position("- Unit tests."));
+        assert!(position("<summary>Review details</summary>") < position("#### Worker checks"));
+        assert!(position("#### Worker checks") < position("- Read tests."));
+        assert!(body.contains(&format!(
+            "| Check | Result |\n| --- | --- |\n| OpenGrep | {} Timed out. No results. |",
+            icon("timeout")
+        )));
         assert!(!body.contains("Merge recommendation"));
         assert!(!body.contains("- **Confidence:**"));
         let clean_body = review_body(
@@ -1910,7 +1928,8 @@ mod tests {
         let summary = assessment_summary(&review, &full(8), "completed", None);
         let verdict = assess(&review, &full(8), "completed");
         let body = review_body(&report(&summary, verdict, Agent::Codex), &[], false);
-        assert!(body.contains("**No findings**\n>\n> No defects found in the reviewed files."));
+        assert!(body.contains("**No findings** in 8/8 files\n\n"));
+        assert!(!body.contains("No defects found"));
         assert!(body.contains("80/100"));
         assert!(body.contains("does not prove that the PR is safe"));
         assert!(body.contains("8/8 files sent to the agent."));

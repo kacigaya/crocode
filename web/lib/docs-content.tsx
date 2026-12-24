@@ -461,7 +461,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "publication", title: "Finding validation",
       content: <>
         <p>Findings must use normalized paths from the reviewed diff. Inline comments need RIGHT-side lines. A multiline range must stay in one hunk. Other valid findings move to the summary.</p>
-        <p>CroCode escapes HTML, disables Markdown images, breaks mentions, removes control characters, and limits output length. It removes previously published finding fingerprints.</p>
+        <p>CroCode breaks HTML tags with a zero-width space, disables Markdown images, breaks mentions, removes control characters, and limits output length. It removes previously published finding fingerprints.</p>
         <p>Ordinary links remain. Check their destinations before following them. Sanitization is not complete data-loss prevention. A person must review suggested patches.</p>
       </>,
     },
