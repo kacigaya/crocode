@@ -92,7 +92,9 @@ The sign-in and sign-out buttons are Server Actions. Both require an Origin head
 matches `BETTER_AUTH_URL`. A reverse proxy must preserve the public Host or
 X-Forwarded-Host value.
 
-Each installation has an Overview tab and a Settings tab. The overview shows
+Each installation has Overview, Vulnerabilities, and Settings tabs. The browser
+loads the other tabs in the background, so a switch is immediate. A tab can show
+data up to five minutes old. Reload the page for current data. The overview shows
 30-day review totals, open pull requests from GitHub, reviews per day, findings
 by severity, and the review history. A GitHub failure hides only the open pull
 requests. The model field suggests the models that the selected agent CLI reports.
