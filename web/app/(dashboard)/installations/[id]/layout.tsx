@@ -78,8 +78,12 @@ export default async function InstallationLayout({
       <SectionNav
         label="Installation"
         links={[
-          { href: base, label: "Overview" },
-          { href: `${base}/vulnerabilities`, label: "Vulnerabilities" },
+          { href: base, label: "Overview", prefetch: true },
+          {
+            href: `${base}/vulnerabilities`,
+            label: "Vulnerabilities",
+            prefetch: true,
+          },
           { href: `${base}/settings`, label: "Settings" },
         ]}
       />

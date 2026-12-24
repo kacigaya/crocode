@@ -1,8 +1,9 @@
 import "server-only";
-import { headers } from "next/headers";
+import { getSessionCookie } from "better-auth/cookies";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
-import { createAuth } from "./auth-config";
+import { COOKIE_PREFIX, createAuth } from "./auth-config";
 import { getEnv } from "./env";
 
 /**
@@ -14,14 +15,34 @@ import { getEnv } from "./env";
 export const getAuth = cache(() => createAuth(getEnv()));
 
 export async function readSession() {
+  const sessionData = `${COOKIE_PREFIX}.session_data`;
+  if (!(await cookies()).getAll().some(({ name }) => name.includes(sessionData)))
+    return null;
   return getAuth().api.getSession({ headers: await headers() });
+}
+
+export async function hasSignedInBefore() {
+  return Boolean(
+    getSessionCookie(await headers(), { cookiePrefix: COOKIE_PREFIX }),
+  );
+}
+
+export async function startSignIn(): Promise<never> {
+  const { url } = await getAuth().api.signInSocial({
+    body: {
+      provider: "github",
+      callbackURL: "/installations",
+      errorCallbackURL: "/",
+    },
+    headers: await headers(),
+  });
+  redirect(url || "/?auth=failed");
 }
 
 /** Returns the GitHub user access token, or sends the user to sign in. */
 export async function requireAccessToken() {
   const requestHeaders = await headers();
-  if (!(await getAuth().api.getSession({ headers: requestHeaders })))
-    redirect("/");
+  if (!(await readSession())) redirect("/");
   let token: string | undefined;
   try {
     ({ accessToken: token } = await getAuth().api.getAccessToken({

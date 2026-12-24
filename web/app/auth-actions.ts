@@ -2,20 +2,11 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getAuth, requireSameOrigin } from "@/lib/auth";
+import { getAuth, requireSameOrigin, startSignIn } from "@/lib/auth";
 
 export async function signIn() {
   await requireSameOrigin();
-  const { url } = await getAuth().api.signInSocial({
-    body: {
-      provider: "github",
-      callbackURL: "/installations",
-      errorCallbackURL: "/",
-    },
-    headers: await headers(),
-  });
-  if (!url) redirect("/?auth=failed");
-  redirect(url);
+  await startSignIn();
 }
 
 export async function signOut() {
