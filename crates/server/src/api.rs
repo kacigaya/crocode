@@ -771,7 +771,12 @@ async fn live_pull(
                 .downcast_ref::<octocrab::Error>()
                 .and_then(github::status_code)
             {
-                Some(403 | 404) => ApiError::new(StatusCode::NOT_FOUND, "pull request not found"),
+                Some(403 | 404)
+                    if crate::vulnerabilities::failure_status(&err)
+                        != crate::vulnerabilities::CoverageStatus::RateLimited =>
+                {
+                    ApiError::new(StatusCode::NOT_FOUND, "pull request not found")
+                }
                 _ => github_error(err),
             }
         })?;
