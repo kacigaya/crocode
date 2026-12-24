@@ -79,12 +79,12 @@ export async function requestReview(
   try {
     ({ status } = await api<{ status: string }>(
       `/api/v1/installations/${id}/review-requests`,
-      { method: "POST", body: { repo, number } },
+      { method: "POST", body: { repo, number }, throwNotFound: true },
     ));
   } catch (error) {
     if (error instanceof ApiError)
       redirect(
-        `${target}?request_error=${error.status === 403 ? "forbidden" : error.status === 409 ? "conflict" : "api"}`,
+        `${target}?request_error=${error.status === 403 ? "forbidden" : error.status === 404 ? "missing" : error.status === 409 ? "conflict" : "api"}`,
       );
     throw error;
   }

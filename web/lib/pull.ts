@@ -16,6 +16,8 @@ export const requestNotices: Record<string, string> = {
 };
 export const requestErrors: Record<string, string> = {
   forbidden: "Only an account owner or organization admin can request reviews.",
+  missing:
+    "The CroCode app cannot access this repository. Add the repository to the installation on GitHub, then try again.",
   conflict:
     "CroCode cannot review this pull request now. Reviews may be off, the pull request may be closed, or a cancelled run may still be stopping. Try again in a minute.",
   api: "Cannot reach the CroCode API or GitHub. Try again.",

@@ -54,6 +54,7 @@ let vulnerabilitiesFail = false;
 let pullStatus = 200;
 let pullHead = "abc123";
 let pullRepo = "acme/api";
+let requestStatus = 200;
 let reviewSummary = '<script>alert("summary")</script>';
 const calls: string[] = [];
 const patches: unknown[] = [];
@@ -179,7 +180,7 @@ const mock = Bun.serve({
     }
     if (url.pathname === "/api/v1/installations/123/review-requests") {
       controls.push(url.pathname);
-      return Response.json({ status: "queued" });
+      return Response.json({ status: "queued" }, { status: requestStatus });
     }
     if (url.pathname === "/api/v1/installations/123/pulls/acme/api/42")
       return pullStatus === 200
@@ -526,6 +527,22 @@ try {
   assert.deepEqual(controls.splice(0), [
     "/api/v1/installations/123/review-requests",
   ]);
+  requestStatus = 404;
+  const refused = await submit(
+    pullPage,
+    actionForm(outdated, "Request review"),
+    { Cookie: sessionCookie, Origin: origin },
+  );
+  assert.equal(
+    refused.headers.get("location"),
+    `${pullPage}?request_error=missing`,
+  );
+  assert.match(
+    await (await get(`${pullPage}?request_error=missing`)).text(),
+    /The CroCode app cannot access this repository/,
+  );
+  requestStatus = 200;
+  controls.length = 0;
   pullRepo = "acme/core";
   const renamed = await (await get(pullPage)).text();
   assert.match(renamed, /Request review of acme\/core#42/);
