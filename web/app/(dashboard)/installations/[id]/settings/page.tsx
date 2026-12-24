@@ -33,18 +33,18 @@ export default async function InstallationSettingsPage({
     api<Agents>("/api/v1/agents"),
   ]);
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="max-w-3xl space-y-6">
       {error && errors[error] && (
         <Alert id="settings-error" variant="error" role="alert">
           <AlertDescription>{errors[error]}</AlertDescription>
         </Alert>
       )}
-      {!error && saved === "1" && (
-        <Alert variant="success" role="status">
-          <AlertDescription>Settings saved.</AlertDescription>
-        </Alert>
-      )}
-      <SettingsForm installation={installation} agents={agents} error={error} />
+      <SettingsForm
+        installation={installation}
+        agents={agents}
+        error={error}
+        saved={!error && saved === "1"}
+      />
     </div>
   );
 }

@@ -163,7 +163,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       content: <>
         <p>The API and worker need the App ID, webhook secret, and private key. Put the PEM contents in <code>GITHUB_PRIVATE_KEY</code> with literal <code>{"\\n"}</code> between lines. You can instead mount a read-only PEM file in both services and set <code>GITHUB_PRIVATE_KEY_PATH</code>.</p>
         <p>The dashboard needs its own environment file. Copy <code>web/.env.example</code> to <code>web/.env</code> for Compose. Set its GitHub client ID, client secret, app slug, auth secret, and public URL. Compose supplies the API URL.</p>
-        <p>For an existing App, add read-only Dependabot alerts access in Permissions &amp; events. Approve the change for each installation. Enable Dependabot alerts on the repositories. The signed-in user must also have access to security alerts. The Vulnerabilities tab shows open alerts, grouped by repository. It shows access failures separately from empty results. Use the filters to search CVE IDs, packages, repositories, severity, dependency scope, and patch availability on the current page. Security coverage shows alert access, the latest attempt, and the last successful read. Success history resets when the API restarts. It does not confirm that dependency scanning is enabled. Choose Fix priority queue to rank matching alerts by severity, then known EPSS probability, then patch availability. Unknown scores stay unknown. Ranks apply to the current repository page.</p>
+        <p>For an existing App, add read-only Dependabot alerts access in Permissions &amp; events. Approve the change for each installation. Enable Dependabot alerts on the repositories. The signed-in user must also have access to security alerts. The Vulnerabilities tab shows open alerts in <strong>Fix first</strong> order. It shows access failures separately from empty results. Search CVE IDs, packages, and repositories, or filter by severity. Open <strong>More filters</strong> for repository, package, dependency scope, and patch availability. Filters apply to the current page. Open the line above the search to see alert access, the latest attempt, and the last successful read. Success history resets when the API restarts. It does not confirm that dependency scanning is enabled. Fix first orders alerts by severity, then known EPSS probability, then patch availability. Unknown scores stay unknown. Choose <strong>By repository</strong> to group the alerts instead.</p>
         <p>For an existing App, enable review requests: set Issues to read-only, subscribe to Issue comment events, and approve the change for each installation. If you configure the App through environment variables, set <code>GITHUB_APP_SLUG</code> for the API. The installation page shows a notice with links while access is missing.</p>
         <p>Keep user token expiration enabled. The dashboard uses GitHub App user access tokens. It does not need the email permission.</p>
         <Note><p>Never pass the App private key, webhook secret, user tokens, or dashboard secrets to the agent sandbox.</p></Note>
@@ -397,18 +397,18 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
           <li>Choose an enabled agent.</li>
           <li>Choose a model from the list, or type a model name. Leave the model blank to use the agent default.</li>
           <li>Optional: turn on the <strong>Weekly security digest</strong> and enter an HTTPS chat webhook URL.</li>
-          <li>Save the settings.</li>
+          <li>Save the settings. A bar shows unsaved changes until you save or discard them.</li>
         </ol>
         <p>The model list shows the models that each agent reports. For Claude, it shows the aliases and the versioned models from the Anthropic Models API. The worker checks them at start and every 6 hours.</p>
-        <p>The <strong>Overview</strong> tab shows review totals, reviews per day, and findings by severity for the last 30 days. One card holds three tabs. <strong>Needs attention</strong> lists open pull requests with no review or a failed review. <strong>All open</strong> lists every open pull request and the state of its newest review. <strong>Recent reviews</strong> lists review runs, newest first.</p>
-        <p>The <strong>Agents</strong> card shows whether each agent CLI answered its last model list check in the sandbox. This check does not test credentials. The card also shows reviews, median agent time, token counts, and models for each agent. Token counts appear only when the agent CLI reports them.</p>
+        <p>The <strong>Overview</strong> tab starts with the open pull requests that need attention: no review, or a failed review. Select <strong>Show all open</strong> to list every open pull request and the state of its newest review. <strong>Recent reviews</strong> lists review runs, newest first. Below it are the review totals, reviews per day, and findings by severity for the last 30 days.</p>
+        <p>The <strong>Agents</strong> line shows whether each agent CLI answered its last model list check in the sandbox. This check does not test credentials. Open the line to see reviews, median agent time, token counts, and models for each agent. Token counts appear only when the agent CLI reports them.</p>
         <p>Only the account owner or an active organization admin can change settings. The server checks this access again when you save. Repository config can override the installation’s agent and model.</p>
       </>,
     },
     {
       id: "reviews", title: "Read a review",
       content: <>
-        <p>Open a review from the installation overview. The header shows the pull request state, author, branches, and size from GitHub. A bar under it shows the review status and the findings by severity. The <strong>Findings</strong> tab shows each finding in its diff. Use the severity filter to show one severity. The <strong>Summary</strong> tab shows the agent summary. A side panel lists the files with findings, the run details such as agent, model, tokens, and attempts, and every review of the pull request. On small screens, the panel is under the tabs.</p>
+        <p>Open a review from the installation overview. The header shows the pull request state, author, branches, and size from GitHub. Under it, a headline gives the number of findings and the worst severity. The <strong>Findings</strong> tab shows each finding in its diff. Use the severity filter to show one severity. The <strong>Summary</strong> tab shows the agent summary. A list beside the findings links to each file. On small screens, use <strong>Jump to a file</strong>. The <strong>Run</strong> tab shows the run details, such as agent, model, tokens, and attempts, and every review of the pull request.</p>
         <Table headings={["Status", "Meaning"]} rows={[
           ["queued", "Waiting for a worker."], ["running", "A worker claimed the job."],
           ["succeeded", "The review finished."], ["failed", "The job failed."],
@@ -417,7 +417,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         ]} />
         <p>A failed or cancelled review shows a plain reason and a next step. Open <strong>Error details</strong> to read the stored error.</p>
         <p>An admin can select <strong>Cancel review</strong> on a queued or running review. A running agent stops within about 20 seconds. An admin can select <strong>Retry review</strong> on a failed or cancelled review when it is the newest review of its pull request. A retry starts with fresh attempts and does not post a GitHub review twice.</p>
-        <p>The Summary tab also shows agent time and the token counts that the agent CLI reported. The <strong>Static analysis</strong> tab lists the OpenGrep results that the agent received as hints. They can be false positives.</p>
+        <p>The Run tab also shows agent time and the token counts that the agent CLI reported. The <strong>Static analysis</strong> tab lists the OpenGrep results that the agent received as hints. They can be false positives.</p>
       </>,
     },
     {

@@ -22,3 +22,11 @@ export function groupFindings(findings: Finding[]) {
 }
 
 export const fileAnchor = (index: number) => `file-${index}`;
+
+/** "3 findings, 1 critical": the count, then how many have the worst severity. */
+export function findingsHeadline(findings: Finding[]) {
+  if (findings.length === 0) return "No findings";
+  const worst = SEVERITIES[Math.min(...findings.map(severityRank))];
+  const count = findings.filter((f) => f.severity === worst).length;
+  return `${findings.length} ${findings.length === 1 ? "finding" : "findings"}, ${count} ${worst}`;
+}

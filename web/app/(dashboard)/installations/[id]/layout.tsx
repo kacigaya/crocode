@@ -42,34 +42,29 @@ export default async function InstallationLayout({
         title={installation.account_login}
         description={
           <>
-            {installation.account_type} ·{" "}
+            {installation.account_type},{" "}
             {installation.repository_selection === "all"
-              ? "All repositories"
-              : "Selected repositories"}{" "}
-            · Installation{" "}
-            <span className="font-mono tabular-nums">{installation.id}</span>
+              ? "all repositories"
+              : "selected repositories"}
+            .
+            {!installation.suspended &&
+              (installation.settings.enabled
+                ? " Reviews are on."
+                : " Reviews are off.")}
           </>
         }
         badges={
           <>
-            {installation.suspended ? (
+            {installation.suspended && (
               <Badge variant="warning">Suspended on GitHub</Badge>
-            ) : (
-              <Badge
-                variant={
-                  installation.settings.enabled ? "success" : "secondary"
-                }
-              >
-                {installation.settings.enabled ? "Reviews on" : "Reviews off"}
-              </Badge>
             )}
-            <Badge variant="outline">
-              {installation.can_admin ? "Admin" : "Read only"}
-            </Badge>
+            {!installation.can_admin && (
+              <Badge variant="outline">Read only</Badge>
+            )}
           </>
         }
         actions={
-          <Button variant="outline" render={<a href={githubUrl} />}>
+          <Button variant="ghost" render={<a href={githubUrl} />}>
             Manage on GitHub
             <ExternalLink aria-hidden="true" />
           </Button>

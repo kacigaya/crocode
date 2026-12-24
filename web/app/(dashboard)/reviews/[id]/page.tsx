@@ -1,21 +1,24 @@
-import { AlertTriangle, ExternalLink } from "lucide-react";
+import { AlertTriangle, ExternalLink, Info } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Avatar } from "@/components/brand";
+import { FileJump } from "@/components/file-jump";
 import { PageHeader } from "@/components/page-header";
 import { ReviewControls } from "@/components/review-controls";
 import { ReviewReport } from "@/components/review-report";
 import { ReviewFindings } from "@/components/review-findings";
 import { severityColor, StatusBadge } from "@/components/status-badge";
 import { TimeAgo } from "@/components/time-ago";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge, type BadgeProps } from "@/components/ui/badge";
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { api, optionalApi } from "@/lib/api";
-import { accountAvatar } from "@/lib/avatar";
 import { canCancel, canRetry, explainReview } from "@/lib/failure";
 import {
   formatCount,
@@ -29,21 +32,32 @@ import {
   type PullDetail,
   type Review,
   type ReviewDetail,
-  SEVERITIES,
 } from "@/lib/types";
-import { fileAnchor, groupFindings } from "@/lib/findings";
+import { fileAnchor, findingsHeadline, groupFindings } from "@/lib/findings";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Review" };
 
-const pullState: Record<
-  PullDetail["state"] | "draft",
-  { label: string; variant: BadgeProps["variant"] }
-> = {
-  open: { label: "Open", variant: "success" },
-  draft: { label: "Draft", variant: "outline" },
-  merged: { label: "Merged", variant: "info" },
-  closed: { label: "Closed", variant: "secondary" },
+const pullState: Record<PullDetail["state"] | "draft", string> = {
+  open: "Open",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+};
+/** States without findings to show and without a failure reason. */
+const waiting: Partial<Record<Review["status"], [string, string]>> = {
+  queued: [
+    "The review is queued",
+    "It waits for a worker. Reload the page to follow it.",
+  ],
+  running: [
+    "The review is running",
+    "Reload the page to see new findings.",
+  ],
+  skipped: [
+    "The review was skipped",
+    "Review policy skipped this pull request.",
+  ],
 };
 
 const notices: Record<string, string> = {
@@ -87,10 +101,6 @@ export default async function ReviewPage({
       `/api/v1/installations/${review.installation_id}/reviews?${timelineQuery}`,
     ),
   ]);
-  const counts = SEVERITIES.map((severity) => ({
-    severity,
-    count: findings.filter((f) => f.severity === severity).length,
-  })).filter(({ count }) => count > 0);
   const webUrl = (
     process.env.GITHUB_WEB_URL?.trim() || "https://github.com"
   ).replace(/\/$/, "");
@@ -104,12 +114,23 @@ export default async function ReviewPage({
   const showControls =
     installation.can_admin &&
     (canCancel(review.status) || (canRetry(review.status) && newest));
+  const controls = showControls && (
+    <AlertAction>
+      <ReviewControls
+        id={review.id}
+        retry={canRetry(review.status) && newest}
+        cancel={canCancel(review.status)}
+      />
+    </AlertAction>
+  );
+  const pending = waiting[review.status];
   const groups = groupFindings(findings);
   const posted = findings.filter((f) => f.published).length;
+  const duration = formatDuration(review.created_at, review.finished_at);
   const details = [
     ["Agent", review.agent ?? "Not picked yet"],
     ["Model", review.model ?? "Agent default"],
-    ["Duration", formatDuration(review.created_at, review.finished_at) ?? "–"],
+    ["Duration", duration ?? "–"],
     [
       "Agent time",
       formatSeconds(
@@ -137,50 +158,21 @@ export default async function ReviewPage({
     <>
       <PageHeader
         crumbs={[
-          { label: "Installations", href: "/installations" },
           {
             label: installation.account_login,
             href: `/installations/${installation.id}`,
           },
           { label: `${review.repo_full_name}#${review.pr_number}` },
         ]}
-        title={
-          <>
-            {review.pr_title}{" "}
-            <span className="font-normal text-muted-foreground">
-              #{review.pr_number}
-            </span>
-          </>
-        }
-        meta={
-          pull ? (
+        title={review.pr_title}
+        description={
+          pull && (
             <>
-              {state && <Badge variant={state.variant}>{state.label}</Badge>}
-              {pull.author && (
-                <span className="flex items-center gap-2 text-sm">
-                  <Avatar
-                    name={pull.author}
-                    image={pull.author_id ? accountAvatar(pull.author_id) : null}
-                  />
-                  {pull.author}
-                </span>
-              )}
-              <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
-                <span className="truncate rounded-sm bg-muted px-1.5 py-0.5">
-                  {pull.base_ref}
-                </span>
-                <span aria-hidden="true" className="text-muted-foreground">
-                  ←
-                </span>
-                <span className="sr-only">from</span>
-                <span className="truncate rounded-sm bg-muted px-1.5 py-0.5">
-                  {pull.head_ref}
-                </span>
-              </span>
-              <span className="text-sm tabular-nums text-muted-foreground">
-                {pull.changed_files} {pull.changed_files === 1 ? "file" : "files"}{" "}
-                · {pull.commits} {pull.commits === 1 ? "commit" : "commits"}
-              </span>
+              {state}
+              {pull.author && `, by ${pull.author}`}.{" "}
+              {pull.changed_files.toLocaleString("en")}{" "}
+              {pull.changed_files === 1 ? "file" : "files"} in {pull.commits}{" "}
+              {pull.commits === 1 ? "commit" : "commits"},{" "}
               <span className="font-mono text-xs tabular-nums">
                 <span className="text-success-foreground">
                   +{pull.additions.toLocaleString("en")}
@@ -189,27 +181,18 @@ export default async function ReviewPage({
                   −{pull.deletions.toLocaleString("en")}
                 </span>
               </span>
+              , from{" "}
+              <span className="break-all font-mono text-xs">{pull.head_ref}</span>{" "}
+              into{" "}
+              <span className="break-all font-mono text-xs">{pull.base_ref}</span>
             </>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {review.repo_full_name}
-            </span>
           )
         }
         actions={
-          <>
-            {showControls && (
-              <ReviewControls
-                id={review.id}
-                retry={canRetry(review.status) && newest}
-                cancel={canCancel(review.status)}
-              />
-            )}
-            <Button variant="outline" render={<a href={pullUrl} />}>
-              View on GitHub
-              <ExternalLink aria-hidden="true" />
-            </Button>
-          </>
+          <Button variant="outline" render={<a href={pullUrl} />}>
+            View on GitHub
+            <ExternalLink aria-hidden="true" />
+          </Button>
         }
       />
 
@@ -224,52 +207,34 @@ export default async function ReviewPage({
         </Alert>
       )}
 
-      <Card
-        render={<section aria-label="Review result" />}
-        className="flex-row flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5"
-      >
-        <span className="flex items-center gap-2">
-          <span className="sr-only">Review status:</span>
-          <StatusBadge value={review.status} />
-          <span className="font-semibold tabular-nums">
-            {findings.length} {findings.length === 1 ? "finding" : "findings"}
-          </span>
-        </span>
-        {counts.length > 0 && (
-          <>
-            <div
-              aria-hidden="true"
-              className="flex h-1.5 min-w-24 flex-1 gap-0.5 overflow-hidden rounded-full"
-            >
-              {counts.map(({ severity, count }) => (
-                <div
-                  key={severity}
-                  className={cn("h-full", severityColor[severity])}
-                  style={{ flexGrow: count }}
-                />
-              ))}
-            </div>
-            <ul
-              aria-label="Findings by severity"
-              className="flex flex-wrap gap-x-3 gap-y-1 text-sm"
-            >
-              {counts.map(({ severity, count }) => (
-                <li key={severity} className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-2 rounded-full", severityColor[severity])}
-                  />
-                  <span className="tabular-nums">{count}</span>
-                  <span>{severity}</span>
-                </li>
-              ))}
-            </ul>
-            <span className="text-sm tabular-nums text-muted-foreground">
-              {posted} posted on GitHub
-            </span>
-          </>
-        )}
-      </Card>
+      {review.status === "succeeded" && (
+        <section aria-labelledby="result-title">
+          <h2 id="result-title" className="text-xl font-semibold tabular-nums">
+            {findingsHeadline(findings)}
+          </h2>
+          <p className="mt-1 text-pretty text-sm tabular-nums text-muted-foreground">
+            The review succeeded
+            {duration && ` in ${duration}`}.
+            {findings.length > 0 &&
+              ` ${posted} of ${findings.length} ${findings.length === 1 ? "finding is" : "findings are"} posted on GitHub.`}
+          </p>
+        </section>
+      )}
+      {pending && (
+        <Alert
+          variant={review.status === "running" ? "info" : "default"}
+          role="status"
+        >
+          <Info aria-hidden="true" />
+          <AlertTitle>{pending[0]}</AlertTitle>
+          <AlertDescription>
+            {review.status === "skipped" && summary
+              ? `Reason: ${summary}.`
+              : pending[1]}
+          </AlertDescription>
+          {controls}
+        </Alert>
+      )}
 
       {failure && (
         <Alert variant={review.status === "failed" ? "error" : "info"}>
@@ -292,164 +257,183 @@ export default async function ReviewPage({
               </details>
             )}
           </AlertDescription>
+          {controls}
         </Alert>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
-        <Tabs
-          defaultValue={findings.length > 0 ? "findings" : "summary"}
-          className="min-w-0"
-        >
-          <TabsList variant="underline" className="w-full max-w-full justify-start overflow-x-auto border-b">
-            <TabsTab value="findings" className="grow-0">
-              Findings
-              <span className="tabular-nums text-muted-foreground">
-                {findings.length}
-              </span>
-            </TabsTab>
-            <TabsTab value="summary" className="grow-0">
-              Summary
-            </TabsTab>
-            <TabsTab value="sast" className="grow-0">
-              Static analysis
-              <span className="tabular-nums text-muted-foreground">
-                {sast.results.length}
-              </span>
-            </TabsTab>
-          </TabsList>
+      <Tabs
+        defaultValue={
+          findings.length > 0
+            ? "findings"
+            : review.status === "succeeded"
+              ? "summary"
+              : "run"
+        }
+        className="gap-0"
+      >
+        <TabsList variant="underline" className="w-full max-w-full justify-start overflow-x-auto border-b">
+          <TabsTab value="findings" className="grow-0">
+            Findings
+            <span className="tabular-nums text-muted-foreground">
+              {findings.length}
+            </span>
+          </TabsTab>
+          <TabsTab value="summary" className="grow-0">
+            Summary
+          </TabsTab>
+          <TabsTab value="sast" className="grow-0">
+            Static analysis
+            <span className="tabular-nums text-muted-foreground">
+              {sast.results.length}
+            </span>
+          </TabsTab>
+          <TabsTab value="run" className="grow-0">
+            Run
+          </TabsTab>
+        </TabsList>
 
-          <TabsPanel value="findings" keepMounted className="pt-4">
-            {findings.length === 0 ? (
-              <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-                {review.status === "succeeded"
-                  ? "The agent found no problems in this pull request."
-                  : review.status === "queued" || review.status === "running"
-                    ? "This review is not finished. Reload the page to see new findings."
-                    : "This review has no findings. See the Summary tab for the reason."}
-              </p>
-            ) : (
-              <ReviewFindings findings={findings} files={files} />
-            )}
-          </TabsPanel>
-
-          <TabsPanel value="summary" keepMounted className="pt-4">
-            <ReviewReport
-              text={summary || "No summary is available for this review."}
-              className="max-w-4xl"
-            />
-          </TabsPanel>
-
-          <TabsPanel value="sast" keepMounted className="space-y-3 pt-4">
-            <p className="max-w-3xl text-sm text-muted-foreground">
-              {sast.status === null
-                ? "Static analysis did not run for this review."
-                : sast.status === "completed"
-                  ? "OpenGrep results on added lines. The agent received them as hints and reported only the ones it confirmed. Results can be false positives."
-                  : sast.status === "partial"
-                    ? "OpenGrep finished with errors, so some results can be missing. The agent received the results below as hints. Results can be false positives."
-                    : sast.status === "timed_out"
-                    ? "Static analysis timed out. The agent reviewed without it."
-                    : "Static analysis failed. The agent reviewed without it."}
+        <TabsPanel value="findings" keepMounted className="pt-6">
+          {findings.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {review.status === "succeeded"
+                ? "The agent found no problems in this pull request."
+                : review.status === "queued" || review.status === "running"
+                  ? "This review is not finished. Reload the page to see new findings."
+                  : "This review has no findings. The reason is above."}
             </p>
-            {(sast.status === "completed" || sast.status === "partial") &&
-              sast.results.length === 0 && (
-              <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-                OpenGrep found nothing on the added lines.
-              </p>
-            )}
-            {sast.results.length > 0 && (
-              <Card
-                render={<ul />}
-                aria-label="Static analysis results"
-                className="max-w-3xl divide-y"
-              >
-                {sast.results.map((r) => (
-                  <li key={`${r.rule_id}:${r.path}:${r.line}`} className="space-y-1 px-4 py-3 sm:px-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge
-                        variant={
-                          r.severity === "error"
-                            ? "error"
-                            : r.severity === "warning"
-                              ? "warning"
-                              : "secondary"
-                        }
-                        className="capitalize"
-                      >
-                        {r.severity}
-                      </Badge>
-                      <span className="break-all font-mono text-xs">
-                        {r.path}:{r.line}
-                        {r.end_line > r.line && `-${r.end_line}`}
-                      </span>
-                    </div>
-                    {/* Rule text and paths are rendered as plain text. */}
-                    <p className="text-sm break-words">{r.message}</p>
-                    <p className="break-all font-mono text-xs text-muted-foreground">
-                      {r.rule_id}
-                    </p>
-                  </li>
-                ))}
-              </Card>
-            )}
-          </TabsPanel>
-        </Tabs>
+          ) : (
+            <div
+              className={cn(
+                "grid items-start gap-x-10 gap-y-5",
+                groups.length > 1 && "lg:grid-cols-[minmax(0,1fr)_14rem]",
+              )}
+            >
+              {groups.length > 1 && (
+                <FileJump
+                  files={groups.map((group) => ({
+                    path: group.path,
+                    count: group.findings.length,
+                  }))}
+                />
+              )}
+              <div className="min-w-0">
+                <ReviewFindings findings={findings} files={files} />
+              </div>
+              {groups.length > 1 && (
+                <nav
+                  aria-labelledby="files-title"
+                  className="hidden lg:sticky lg:top-6 lg:block lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto"
+                >
+                  <h2 id="files-title" className="px-2 pb-2 text-sm font-medium">
+                    Files with findings
+                  </h2>
+                  <ol className="text-sm">
+                    {groups.map(({ path, findings: list, worst }, index) => (
+                      <li key={path}>
+                        <a
+                          href={`#${fileAnchor(index)}`}
+                          title={path}
+                          className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn("size-2 shrink-0 rounded-full", severityColor[worst])}
+                          />
+                          <span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs">
+                            <bdi>{path}</bdi>
+                          </span>
+                          <span className="text-xs tabular-nums text-muted-foreground">
+                            {list.length}
+                            <span className="sr-only">
+                              {list.length === 1 ? " finding" : " findings"}, worst is {worst}
+                            </span>
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </nav>
+              )}
 
-        <aside
-          aria-label="Review details"
-          className="space-y-4 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-4rem)] lg:overflow-y-auto"
-        >
-          {groups.length > 1 && (
-            <Card render={<nav aria-labelledby="files-title" />} className="py-2">
-              <h2 id="files-title" className="px-4 py-1.5 text-xs font-semibold">
-                Files with findings
-              </h2>
-              <ol className="text-sm">
-                {groups.map(({ path, findings: list, worst }, index) => (
-                  <li key={path}>
-                    <a
-                      href={`#${fileAnchor(index)}`}
-                      title={path}
-                      className="flex items-center gap-2 rounded-sm px-4 py-1.5 hover:bg-accent"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={cn("size-2 shrink-0 rounded-full", severityColor[worst])}
-                      />
-                      <span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs">
-                        <bdi>{path}</bdi>
-                      </span>
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {list.length}
-                        <span className="sr-only">
-                          {list.length === 1 ? " finding" : " findings"}, worst is {worst}
-                        </span>
-                      </span>
-                    </a>
-                  </li>
-                ))}
-              </ol>
-            </Card>
+            </div>
           )}
+        </TabsPanel>
 
-          <Card render={<section aria-labelledby="run-title" />} className="p-4">
-            <h2 id="run-title" className="text-xs font-semibold">
-              Run
+        <TabsPanel value="summary" keepMounted className="pt-6">
+          <ReviewReport
+            text={summary || "No summary is available for this review."}
+            className="max-w-4xl"
+          />
+        </TabsPanel>
+
+        <TabsPanel value="sast" keepMounted className="space-y-4 pt-6">
+          <p className="max-w-3xl text-sm text-muted-foreground">
+            {sast.status === null
+              ? "Static analysis did not run for this review."
+              : sast.status === "completed"
+                ? "OpenGrep results on added lines. The agent received them as hints and reported only the ones it confirmed. Results can be false positives."
+                : sast.status === "partial"
+                  ? "OpenGrep finished with errors, so some results can be missing. The agent received the results below as hints. Results can be false positives."
+                  : sast.status === "timed_out"
+                  ? "Static analysis timed out. The agent reviewed without it."
+                  : "Static analysis failed. The agent reviewed without it."}
+          </p>
+          {(sast.status === "completed" || sast.status === "partial") &&
+            sast.results.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              OpenGrep found nothing on the added lines.
+            </p>
+          )}
+          {sast.results.length > 0 && (
+            <ul aria-label="Static analysis results" className="max-w-3xl divide-y">
+              {sast.results.map((r) => (
+                <li key={`${r.rule_id}:${r.path}:${r.line}`} className="space-y-1 py-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant={
+                        r.severity === "error"
+                          ? "error"
+                          : r.severity === "warning"
+                            ? "warning"
+                            : "secondary"
+                      }
+                      className="capitalize"
+                    >
+                      {r.severity}
+                    </Badge>
+                    <span className="break-all font-mono text-xs">
+                      {r.path}:{r.line}
+                      {r.end_line > r.line && `-${r.end_line}`}
+                    </span>
+                  </div>
+                  {/* Rule text and paths are rendered as plain text. */}
+                  <p className="text-sm break-words">{r.message}</p>
+                  <p className="break-all font-mono text-xs text-muted-foreground">
+                    {r.rule_id}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </TabsPanel>
+
+        <TabsPanel value="run" keepMounted className="grid gap-x-16 gap-y-10 pt-6 lg:grid-cols-2">
+          <section aria-labelledby="run-title">
+            <h2 id="run-title" className="font-semibold">
+              This run
             </h2>
-            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+            <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
               {details.map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="break-words text-right font-mono tabular-nums">
-                    {value}
-                  </dd>
+                  <dd className="break-words tabular-nums">{value}</dd>
                 </div>
               ))}
             </dl>
-          </Card>
+          </section>
 
-          <Card render={<section aria-labelledby="runs-title" />} className="p-4">
-            <h2 id="runs-title" className="text-xs font-semibold">
+          <section aria-labelledby="runs-title">
+            <h2 id="runs-title" className="font-semibold">
               Runs on this pull request
             </h2>
             <ol className="mt-3">
@@ -466,7 +450,7 @@ export default async function ReviewPage({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-card",
+                        "mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-background",
                         run.status === "succeeded" && "bg-success",
                         run.status === "failed" && "bg-destructive",
                         run.status === "running" && "bg-info",
@@ -520,9 +504,9 @@ export default async function ReviewPage({
                 );
               })}
             </ol>
-          </Card>
-        </aside>
-      </div>
+          </section>
+        </TabsPanel>
+      </Tabs>
     </>
   );
 }

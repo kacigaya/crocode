@@ -59,7 +59,7 @@ export function ActivityChart({ daily }: { daily: Stats["daily"] }) {
                   {ok > 0 && (
                     <div
                       className={cn(
-                        "bg-neutral-400 transition-colors group-hover:bg-neutral-500 dark:group-hover:bg-neutral-300",
+                        "bg-neutral-500 transition-colors group-hover:bg-neutral-600 dark:bg-neutral-400 dark:group-hover:bg-neutral-300",
                         day.failed === 0 && "rounded-t-[4px]",
                       )}
                       style={{ height: `${(ok / max) * 100}%` }}
@@ -102,7 +102,7 @@ export function ActivityChart({ daily }: { daily: Stats["daily"] }) {
       </div>
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-neutral-400" />
+          <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-neutral-500 dark:bg-neutral-400" />
           Reviews
         </span>
         <span className="flex items-center gap-1.5">

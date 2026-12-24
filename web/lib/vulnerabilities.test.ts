@@ -7,6 +7,7 @@ import {
   hasVulnerabilityFilters,
   matchesVulnerability,
   parseVulnerabilityFilters,
+  parseVulnerabilityView,
   vulnerabilityPageHref,
 } from "./vulnerabilities";
 
@@ -203,13 +204,33 @@ describe("fix priority queue", () => {
       ),
     ).toEqual([]);
   });
-  test("preserves priority view and filters in page links", () => {
+  test("reads filters and view back from its own page links", () => {
+    const filters = parseVulnerabilityFilters({
+      q: "a&b c",
+      repository: "acme/api",
+      severity: "critical",
+      scope: "unknown",
+      fix: "missing",
+    });
+    for (const view of ["priority", "repositories"] as const) {
+      const params = new URLSearchParams(
+        vulnerabilityPageHref(2, filters, view).slice(1),
+      );
+      expect(parseVulnerabilityFilters(Object.fromEntries(params))).toEqual(
+        filters,
+      );
+      expect(parseVulnerabilityView(params.get("view"))).toBe(view);
+    }
+    expect(parseVulnerabilityView(null)).toBe("priority");
+    expect(parseVulnerabilityView("bogus")).toBe("priority");
+  });
+  test("preserves the repository view and filters in page links", () => {
     const url = vulnerabilityPageHref(
       2,
       parseVulnerabilityFilters({ q: "all", fix: "available" }),
-      "priority",
+      "repositories",
     );
-    expect(new URLSearchParams(url.slice(1)).get("view")).toBe("priority");
+    expect(new URLSearchParams(url.slice(1)).get("view")).toBe("repositories");
     expect(new URLSearchParams(url.slice(1)).get("q")).toBe("all");
     expect(new URLSearchParams(url.slice(1)).get("fix")).toBe("available");
     expect(

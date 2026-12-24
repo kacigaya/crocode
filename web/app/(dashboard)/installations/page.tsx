@@ -1,11 +1,18 @@
-import { ArrowRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Avatar } from "@/components/brand";
-import { PageHeader, StatGrid } from "@/components/page-header";
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { accountAvatar } from "@/lib/avatar";
 import { getEnv } from "@/lib/env";
@@ -19,9 +26,9 @@ export default async function InstallationsPage() {
     api<Agents>("/api/v1/agents"),
   ]);
   const installUrl = `https://github.com/apps/${getEnv().appSlug}/installations/new`;
-  const enabled = installations.filter(
-    (i) => i.settings.enabled && !i.suspended,
-  ).length;
+  const rows = installations.toSorted(
+    (a, b) => Number(b.suspended) - Number(a.suspended),
+  );
   const install = (
     <Button render={<a href={installUrl} />}>
       <Plus aria-hidden="true" />
@@ -32,7 +39,7 @@ export default async function InstallationsPage() {
     <>
       <PageHeader
         title="Installations"
-        description="GitHub accounts that you can access on this CroCode server."
+        description={`GitHub accounts that you can access on this server. They use ${agents.default} unless you choose another agent.`}
         actions={installations.length > 0 ? install : undefined}
       />
       {installations.length === 0 ? (
@@ -45,90 +52,60 @@ export default async function InstallationsPage() {
           <div className="mt-6">{install}</div>
         </section>
       ) : (
-        <>
-          <StatGrid
-            label="Summary"
-            stats={[
-              { label: "Installations", value: installations.length },
-              { label: "Reviews on", value: enabled },
-              {
-                label: "Suspended",
-                value: installations.filter((i) => i.suspended).length,
-              },
-              {
-                label: "Default agent",
-                value: (
-                  <span className="font-mono text-xl">{agents.default}</span>
-                ),
-              },
-            ]}
-          />
-          <section aria-labelledby="accounts-title" className="space-y-3">
-            <h2 id="accounts-title" className="text-sm font-semibold">
-              Accounts
-            </h2>
-            <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
-              {installations.map((installation) => (
-                <Card
-                  key={installation.id}
-                  render={<li />}
-                  className="group gap-4 p-4 transition-colors hover:border-foreground/20 sm:p-5"
-                >
-                  <div className="flex items-start gap-3">
-                    <Avatar
-                      name={installation.account_login}
-                      image={accountAvatar(installation.account_id)}
-                      size="lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate font-semibold">
+        <div className="-mx-2.5">
+          <Table aria-label="Installations">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Account</TableHead>
+                <TableHead className="hidden sm:table-cell">Agent</TableHead>
+                <TableHead className="text-right">Reviews</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((installation) => (
+                <TableRow key={installation.id}>
+                  <TableCell className="w-full whitespace-normal py-3.5">
+                    <div className="flex items-center gap-3">
+                      <Avatar
+                        name={installation.account_login}
+                        image={accountAvatar(installation.account_id)}
+                        size="lg"
+                      />
+                      <div className="min-w-0">
                         <Link
                           href={`/installations/${installation.id}`}
-                          className="rounded-sm after:absolute after:inset-0 after:rounded-2xl"
+                          className="rounded-sm break-words font-medium leading-5 after:absolute after:inset-0"
                         >
                           {installation.account_login}
                         </Link>
-                      </h3>
-                      <p className="mt-0.5 text-sm text-muted-foreground">
-                        {installation.account_type} ·{" "}
-                        {installation.repository_selection === "all"
-                          ? "All repositories"
-                          : "Selected repositories"}
-                      </p>
+                        <p className="mt-1 text-xs leading-4 text-muted-foreground">
+                          {installation.account_type},{" "}
+                          {installation.repository_selection === "all"
+                            ? "all repositories"
+                            : "selected repositories"}
+                          {!installation.can_admin &&
+                            ". You have read-only access."}
+                        </p>
+                      </div>
                     </div>
-                    <ArrowRight
-                      aria-hidden="true"
-                      className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        installation.suspended
-                          ? "warning"
-                          : installation.settings.enabled
-                            ? "success"
-                            : "secondary"
-                      }
-                    >
-                      {installation.suspended
-                        ? "Suspended"
-                        : installation.settings.enabled
-                          ? "Reviews on"
-                          : "Reviews off"}
-                    </Badge>
-                    <Badge variant="outline" className="font-mono">
-                      {installation.settings.agent ?? agents.default}
-                    </Badge>
-                    <span className="ml-auto text-xs text-muted-foreground">
-                      {installation.can_admin ? "Admin" : "Read only"}
-                    </span>
-                  </div>
-                </Card>
+                  </TableCell>
+                  <TableCell className="hidden pe-10 font-mono text-xs text-muted-foreground sm:table-cell">
+                    {installation.settings.agent ?? agents.default}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {installation.suspended ? (
+                      <Badge variant="warning">Suspended</Badge>
+                    ) : installation.settings.enabled ? (
+                      "On"
+                    ) : (
+                      <span className="text-muted-foreground">Off</span>
+                    )}
+                  </TableCell>
+                </TableRow>
               ))}
-            </ul>
-          </section>
-        </>
+            </TableBody>
+          </Table>
+        </div>
       )}
     </>
   );

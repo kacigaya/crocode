@@ -1,7 +1,5 @@
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 
 export type Crumb = { label: string; href?: string };
 
@@ -80,53 +78,5 @@ export function PageHeader({
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       </div>
     </div>
-  );
-}
-
-export type Stat = {
-  label: string;
-  value: React.ReactNode;
-  hint?: React.ReactNode;
-  /** Small visual under the value, such as a meter. */
-  extra?: React.ReactNode;
-};
-
-export function StatGrid({
-  label,
-  stats,
-  className = "lg:grid-cols-4",
-}: {
-  label: string;
-  stats: Stat[];
-  className?: string;
-}) {
-  return (
-    <section aria-label={label}>
-      <Card
-        render={<dl />}
-        className={cn(
-          "grid grid-cols-2 gap-px overflow-hidden bg-border",
-          className,
-        )}
-      >
-        {stats.map((stat) => (
-          <div
-            key={stat.label}
-            className="flex flex-col bg-card p-4 max-lg:last:odd:col-span-2 sm:p-5"
-          >
-            <dt className="text-sm text-muted-foreground">{stat.label}</dt>
-            <dd className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">
-              {stat.value}
-            </dd>
-            {stat.extra && <dd className="mt-2">{stat.extra}</dd>}
-            {stat.hint && (
-              <dd className="mt-auto pt-1 text-xs text-muted-foreground">
-                {stat.hint}
-              </dd>
-            )}
-          </div>
-        ))}
-      </Card>
-    </section>
   );
 }
