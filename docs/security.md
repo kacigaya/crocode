@@ -258,7 +258,7 @@ They checked CLI startup, Claude flag parsing, Codex flag parsing and namespace 
 A live API container returned a healthy response and rejected missing authentication and an unsigned webhook.
 
 Authenticated model reviews, end-to-end GitHub publication, the dashboard, AMD64 runtime behavior, an egress proxy, and `runsc` were not tested locally.
-CI builds the images on both native architectures.
+CI builds an image on both native architectures when a change can affect it. See [CI image builds](../docker/README.md#ci-image-builds).
 
 The per-installation concurrency cap is soft under concurrent claims.
 Cancellation can take until the next heartbeat to stop a running review.
