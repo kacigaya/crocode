@@ -259,8 +259,9 @@ pub async fn execute(
     let own = db::review_published_fingerprints(&state.db, job.id).await?;
     let (new, repeated): (Vec<Finding>, Vec<Finding>) = validated
         .findings
-        .into_iter()
+        .iter()
         .filter(|f| !own.contains(&f.fingerprint))
+        .cloned()
         .partition(|f| !seen.contains(&f.fingerprint));
     info!(
         review = %job.id,
@@ -272,9 +273,9 @@ pub async fn execute(
 
     // Store first, unpublished. The posted findings are marked in the same
     // transaction that saves the GitHub review ID, so the record never guesses.
-    let rows: Vec<db::NewFinding<'_>> = new
+    let rows: Vec<db::NewFinding<'_>> = validated
+        .findings
         .iter()
-        .chain(repeated.iter())
         .map(|f| db::NewFinding {
             fingerprint: &f.fingerprint,
             path: &f.path,

@@ -13,6 +13,7 @@ const finding = (path: string, severity: Severity): Finding => ({
   body: "Body",
   suggestion: null,
   published: false,
+  reported: true,
   review_count: 1,
   posted: false,
 });

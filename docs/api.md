@@ -133,7 +133,8 @@ Returns the updated installation.
 
 Newest first. `limit` is 1 to 100, default 50.
 Add `repo=<owner/name>&pr=<number>` to list the reviews of one pull request.
-Set both or neither. Otherwise the API returns `422`.
+Set both or neither. Otherwise the API returns `422`. The name match ignores case.
+Add `repo_id=<GitHub repository ID>` to match by ID instead, so a renamed repository keeps its reviews.
 
 ```json
 [
@@ -332,6 +333,7 @@ The confidence of a finding is only in its `body`.
       "body": "Explanation",
       "suggestion": "replacement code or null",
       "published": true,
+      "reported": true,
       "review_count": 2,
       "posted": true
     }
@@ -350,7 +352,8 @@ The confidence of a finding is only in its `body`.
 }
 ```
 
-`published` tells if this review posted the finding. `posted` tells if any review of the
+`reported` is `false` when a new run of the same commit did not report a finding that an
+earlier run posted. `published` tells if this review posted the finding. `posted` tells if any review of the
 pull request posted it, because a repeated finding is posted one time only.
 `review_count` is the number of succeeded reviews of the pull request, up to this one,
 that reported the finding. A changed title or changed code starts a new count.
@@ -391,6 +394,7 @@ Live pull request details from GitHub, read with the user token.
 
 ```json
 {
+  "repo_id": 987,
   "title": "Add login",
   "head_sha": "abc123...",
   "state": "open",

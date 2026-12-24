@@ -786,7 +786,7 @@ async fn pull_filters_and_latest_review_per_pull(pool: PgPool) {
         .await
         .unwrap();
 
-    let timeline = db::list_reviews(&pool, 1, None, Some(("acme/api", 1)), 50)
+    let timeline = db::list_reviews(&pool, 1, None, Some(pull_filter("acme/api", None)), 50)
         .await
         .unwrap();
     let ids: Vec<Uuid> = timeline.iter().map(|r| r.id).collect();
@@ -1848,4 +1848,101 @@ async fn pull_details_stay_inside_the_installation(pool: PgPool) {
             "{path}"
         );
     }
+}
+
+fn pull_filter(repo: &str, repo_id: Option<i64>) -> db::PullFilter<'_> {
+    db::PullFilter {
+        repo,
+        repo_id,
+        number: 1,
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn a_new_run_marks_posted_findings_it_did_not_report(pool: PgPool) {
+    installation(&pool, 1).await;
+    let id = enqueue_sha(&pool, "head").await;
+    let posted = [finding("stale", true), finding("kept", true)];
+    db::insert_findings(&pool, id, 10, 1, &posted, &[])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE reviews SET status = 'succeeded' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = async || {
+        let mut rows: Vec<(bool, i64, bool)> = db::review_contents(&pool, id)
+            .await
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|f| (f.reported, f.review_count, f.published))
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(rows().await, [(true, 1, true), (true, 1, true)]);
+    let next = [finding("kept", false), finding("new", false)];
+    db::insert_findings(&pool, id, 10, 1, &next, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        rows().await,
+        [(false, 0, true), (true, 1, false), (true, 1, true)]
+    );
+    db::insert_findings(&pool, id, 10, 1, &posted, &[])
+        .await
+        .unwrap();
+    assert_eq!(rows().await, [(true, 1, true), (true, 1, true)]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn pull_reviews_survive_a_rename_and_ignore_name_case(pool: PgPool) {
+    installation(&pool, 1).await;
+    let id = enqueue(&pool, 1, 1).await;
+    for (repo, repo_id, expected) in [
+        ("acme/api", None, vec![id]),
+        ("Acme/API", None, vec![id]),
+        ("acme/renamed", None, vec![]),
+        ("acme/renamed", Some(10), vec![id]),
+        ("acme/api", Some(11), vec![]),
+    ] {
+        let found = db::list_reviews(&pool, 1, None, Some(pull_filter(repo, repo_id)), 50)
+            .await
+            .unwrap();
+        let found: Vec<Uuid> = found.iter().map(|r| r.id).collect();
+        assert_eq!(found, expected, "{repo} {repo_id:?}");
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs DATABASE_URL"]
+async fn a_github_rate_limit_does_not_hide_the_pull_request(pool: PgPool) {
+    use axum::response::IntoResponse;
+    installation(&pool, 1).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let body = axum::Json(json!({"message": "Forbidden"}));
+        if uri.path().ends_with("/1") {
+            let limited = [("x-ratelimit-remaining", "0")];
+            (StatusCode::FORBIDDEN, limited, body).into_response()
+        } else {
+            (StatusCode::FORBIDDEN, body).into_response()
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = AppState {
+        github: GitHub::for_test_at(&origin),
+        ..state(pool)
+    };
+    with_access(&state, "member", &[(1, false)]);
+    for (number, expected) in [(1, StatusCode::BAD_GATEWAY), (2, StatusCode::NOT_FOUND)] {
+        let path = format!("/api/v1/installations/1/pulls/acme/api/{number}");
+        assert_eq!(call(&state, "GET", &path, "member").await.0, expected);
+    }
+    server.abort();
 }

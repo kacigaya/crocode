@@ -65,12 +65,15 @@ export default async function PullRequestPage({
   const repo = `${owner}/${name}`;
   if (!validInstallationId(id) || !validRepo(repo) || !validPullNumber(number))
     notFound();
-  const query = new URLSearchParams({ repo, pr: number, limit: "50" });
-  const [installation, pull, reviews] = await Promise.all([
+  const [installation, pull] = await Promise.all([
     api<Installation>(`/api/v1/installations/${id}`),
     livePull(`/api/v1/installations/${id}/pulls/${repo}/${number}`),
-    api<Review[]>(`/api/v1/installations/${id}/reviews?${query}`),
   ]);
+  const query = new URLSearchParams({ repo, pr: number, limit: "50" });
+  if (pull?.repo_id) query.set("repo_id", String(pull.repo_id));
+  const reviews = await api<Review[]>(
+    `/api/v1/installations/${id}/reviews?${query}`,
+  );
   const latest = reviews.at(0);
   const succeeded = reviews.filter((review) => review.status === "succeeded");
   const shown = succeeded.at(0);
@@ -81,10 +84,11 @@ export default async function PullRequestPage({
     process.env.GITHUB_WEB_URL?.trim() || "https://github.com"
   ).replace(/\/$/, "");
   const open = pull?.state === "open";
+  const findings = detail?.findings.filter((f) => f.reported) ?? [];
   const notice = pullNotice(latest, shown, pull);
   const assessment = detail?.assessment ?? null;
   const verdict =
-    detail && pullVerdict(detail.findings, assessment, open);
+    detail && pullVerdict(findings, assessment, open);
   const request = open &&
     canRequestReviews(installation) &&
     notice?.kind !== "active" && (
@@ -238,9 +242,9 @@ export default async function PullRequestPage({
               </ul>
             </div>
           )}
-          {detail.findings.length > 0 && (
+          {findings.length > 0 && (
             <PullFindings
-              findings={detail.findings}
+              findings={findings}
               files={detail.files ?? []}
               blobUrl={`${webUrl}/${repo}/blob/${shown.head_sha}`}
               showHistory={succeeded.length > 1}

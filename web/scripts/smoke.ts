@@ -183,6 +183,7 @@ const mock = Bun.serve({
     if (url.pathname === "/api/v1/installations/123/pulls/acme/api/42")
       return pullStatus === 200
         ? Response.json({
+            repo_id: 77,
             title: "<b>Live title</b>",
             head_sha: pullHead,
             state: "open",
@@ -238,7 +239,7 @@ const mock = Bun.serve({
           ci: { passed: 4, failed: 1, running: 0 },
           confidence: 72,
         },
-        findings: ["low", "high"].map((severity, i) => ({
+        findings: ["low", "high", "critical"].map((severity, i) => ({
           id: `finding-${i}`,
           path: "src/auth.rs",
           start_line: 119,
@@ -249,6 +250,7 @@ const mock = Bun.serve({
           body: '<img src=x onerror="alert(1)">',
           suggestion: "<script>untrusted</script>",
           published: true,
+          reported: severity !== "critical",
           review_count: 1,
           posted: true,
         })),
@@ -500,6 +502,8 @@ try {
   assert.ok(!pullHtml.includes("<b>Live title</b>"));
   assert.match(pullHtml, /2 findings to resolve/);
   assert.match(pullHtml, /1 high, 1 low/);
+  assert.ok(!pullHtml.includes("critical finding"));
+  assert.ok(calls.some((call) => call.includes("pr=42") && call.includes("repo_id=77")));
   assert.match(pullHtml, /2 of 3/);
   assert.match(pullHtml, /1 of 5 failed/);
   assert.match(pullHtml, /OpenGrep timed out/);
@@ -683,7 +687,7 @@ try {
   const detail = await response.text();
   assert.equal(response.status, 200, "A hidden GitHub pull request keeps the page");
   assert.match(detail, /This review/);
-  assert.match(detail, /2 findings, 1 high/);
+  assert.match(detail, /3 findings, 1 critical/);
   assert.ok(
     calls.some((call) => call.includes("repo=acme%2Fapi") && call.includes("pr=42")),
   );
@@ -691,7 +695,7 @@ try {
   // Server Components payload, in API order.
   assert.deepEqual(
     [...detail.matchAll(/<h3[^>]*>(\w+) finding<\/h3>/g)].map((m) => m[1]),
-    ["high", "low"],
+    ["critical", "high", "low"],
     "Findings sorted by severity",
   );
   assert.ok(!detail.includes('<script>alert("summary")</script>'));

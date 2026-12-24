@@ -894,13 +894,27 @@ pub async fn insert_findings(
 ) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
     // A retried review replaces the unpublished findings of its earlier
-    // attempt. Published rows stay as the record of what GitHub received;
-    // callers skip their fingerprints.
+    // attempt. Published rows stay as the record of what GitHub received.
     sqlx::query("DELETE FROM findings WHERE review_id = $1 AND NOT published")
         .bind(review_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE findings SET reported = FALSE WHERE review_id = $1")
+        .bind(review_id)
+        .execute(&mut *tx)
+        .await?;
     for f in findings {
+        let kept = sqlx::query(
+            "UPDATE findings SET reported = TRUE
+             WHERE review_id = $1 AND fingerprint = $2 AND published",
+        )
+        .bind(review_id)
+        .bind(f.fingerprint)
+        .execute(&mut *tx)
+        .await?;
+        if kept.rows_affected() > 0 {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO findings (id, review_id, repo_id, pr_number, fingerprint, path, start_line,
                                    line, severity, category, title, body, suggestion, published)
@@ -966,27 +980,36 @@ const REVIEW_COLUMNS: &str = "r.id, r.installation_id, r.repo_full_name, r.pr_nu
     r.error, r.created_at, r.finished_at, r.agent_duration_ms, r.input_tokens,
     r.cached_input_tokens, r.output_tokens";
 
+#[derive(Clone, Copy)]
+pub struct PullFilter<'a> {
+    pub repo: &'a str,
+    pub repo_id: Option<i64>,
+    pub number: i32,
+}
+
 /// Reviews of one installation, newest first. `pull` limits the list to one
-/// pull request as `(repo_full_name, number)`.
+/// pull request. A repository ID wins over the name, which can change.
 pub async fn list_reviews(
     db: &Db,
     installation_id: i64,
     before: Option<DateTime<Utc>>,
-    pull: Option<(&str, i32)>,
+    pull: Option<PullFilter<'_>>,
     limit: i64,
 ) -> sqlx::Result<Vec<ReviewRow>> {
     let sql = format!(
         "SELECT {REVIEW_COLUMNS} FROM reviews r
          WHERE r.installation_id = $1 AND ($2::timestamptz IS NULL OR r.created_at < $2)
-           AND ($3::text IS NULL OR (r.repo_full_name = $3 AND r.pr_number = $4))
-         ORDER BY r.created_at DESC LIMIT $5"
+           AND ($3::text IS NULL OR (r.pr_number = $4
+                AND COALESCE(r.repo_id = $5, lower(r.repo_full_name) = lower($3))))
+         ORDER BY r.created_at DESC LIMIT $6"
     );
     // The query text is built from constants only.
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(installation_id)
         .bind(before)
-        .bind(pull.map(|(repo, _)| repo))
-        .bind(pull.map(|(_, number)| number))
+        .bind(pull.map(|p| p.repo))
+        .bind(pull.map(|p| p.number))
+        .bind(pull.and_then(|p| p.repo_id))
         .bind(limit)
         .fetch_all(db)
         .await
@@ -1242,6 +1265,7 @@ pub struct FindingRow {
     pub body: String,
     pub suggestion: Option<String>,
     pub published: bool,
+    pub reported: bool,
     pub review_count: i64,
     pub posted: bool,
 }
@@ -1271,7 +1295,8 @@ pub async fn review_contents(db: &Db, review_id: Uuid) -> sqlx::Result<ReviewCon
         "WITH pull AS (
              SELECT f.fingerprint, bool_or(f.published) AS posted,
                     count(DISTINCT f.review_id) FILTER (
-                        WHERE r.status = 'succeeded' AND r.created_at <= this.created_at
+                        WHERE f.reported AND r.status = 'succeeded'
+                          AND r.created_at <= this.created_at
                     ) AS review_count
              FROM reviews this
              JOIN reviews r ON r.repo_id = this.repo_id AND r.pr_number = this.pr_number
@@ -1279,7 +1304,7 @@ pub async fn review_contents(db: &Db, review_id: Uuid) -> sqlx::Result<ReviewCon
              WHERE this.id = $1
              GROUP BY f.fingerprint)
          SELECT id, path, start_line, line, severity, category, title, body, suggestion, published,
-                review_count, posted
+                reported, review_count, posted
          FROM findings JOIN pull USING (fingerprint) WHERE review_id = $1
          ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
                                 WHEN 'low' THEN 3 ELSE 4 END, path, line",

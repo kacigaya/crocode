@@ -178,12 +178,17 @@ pub fn status_code(err: &octocrab::Error) -> Option<u16> {
 impl GitHub {
     #[cfg(test)]
     pub fn for_test() -> Self {
+        Self::for_test_at("http://127.0.0.1:1")
+    }
+
+    #[cfg(test)]
+    pub fn for_test_at(api_url: &str) -> Self {
         Self {
             app: Octocrab::builder()
                 .app(AppId(1), octocrab::EncodingKey::from_secret(b"test-only"))
                 .build()
                 .unwrap(),
-            api_url: "http://127.0.0.1:1".into(),
+            api_url: api_url.into(),
         }
     }
 
@@ -727,6 +732,7 @@ pub async fn search_open_pulls(
 
 #[derive(Debug, Serialize)]
 pub struct PullDetail {
+    pub repo_id: Option<i64>,
     pub title: String,
     pub head_sha: String,
     /// `open`, `closed`, or `merged`.
@@ -772,6 +778,7 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         .get(format!("/repos/{repo}/pulls/{number}"), None::<&()>)
         .await?;
     Ok(PullDetail {
+        repo_id: raw.base.repo.map(|r| r.id),
         title: raw.title,
         head_sha: raw.head.sha,
         state: if raw.merged == Some(true) {

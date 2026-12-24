@@ -19,7 +19,9 @@ Tabs appear when the second one exists.
   Migration `0008_review_assessment.sql` adds the column. It is `null` for older reviews,
   because their facts exist only as prose in `summary`.
 - Each finding adds `review_count` and `posted`. Both cover the whole pull request and match
-  findings by fingerprint. No schema change is needed.
+  findings by fingerprint.
+- `reported` is `false` for a posted finding that a new run of the same commit did not repeat.
+  The page hides it. Migration `0009_reported_findings.sql` adds the column.
 
 ## Step 2: Content
 

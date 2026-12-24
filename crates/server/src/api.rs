@@ -438,6 +438,7 @@ struct ReviewQuery {
     /// With `pr`, lists the reviews of one pull request.
     repo: Option<String>,
     pr: Option<i32>,
+    repo_id: Option<i64>,
 }
 
 async fn list_reviews(
@@ -450,7 +451,11 @@ async fn list_reviews(
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let pull = match (q.repo.as_deref(), q.pr) {
         (None, None) => None,
-        (Some(repo), Some(pr)) if github::valid_repo_name(repo) && pr > 0 => Some((repo, pr)),
+        (Some(repo), Some(pr)) if github::valid_repo_name(repo) && pr > 0 => Some(db::PullFilter {
+            repo,
+            repo_id: q.repo_id,
+            number: pr,
+        }),
         _ => {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
