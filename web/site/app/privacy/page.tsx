@@ -2,11 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
-import { DOCS_SITE_URL } from "@/lib/docs-site";
+import { CONTACT_EMAIL, DOCS_SITE_URL } from "@/lib/docs-site";
 import "./legal.css";
 
 const UPDATED = "2026-11-19";
-const CONTACT = "contact@gaya.anonaddy.com";
 const DESCRIPTION = "How the CroCode website handles data, hosting requests, and your privacy.";
 
 export const metadata: Metadata = {
@@ -39,7 +38,7 @@ export default function PrivacyPage() {
         <h2>Who is responsible</h2>
         <p>
           Gaya KACI operates this site. For privacy questions or requests, email{" "}
-          <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
+          <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
         </p>
         <h2>Hosting and request logs</h2>
         <p>
@@ -62,7 +61,7 @@ export default function PrivacyPage() {
         </p>
         <h2>Contact and external links</h2>
         <p>
-          If you email <a href={`mailto:${CONTACT}`}>{CONTACT}</a>, addy.io forwards the message to the
+          If you email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, addy.io forwards the message to the
           operator’s mailbox. Those mail services process the message to deliver it. Correspondence is kept
           while needed to answer your request; you can ask for deletion.
         </p>

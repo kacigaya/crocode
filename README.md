@@ -149,6 +149,12 @@ bun run build
 
 [Dashboard](docs/dashboard.md) · [REST API](docs/api.md) · [Docker images](docker/README.md) · [Review evaluation](docs/evaluation.md)
 
+## Support
+
+For help with CroCode, email [contact@gaya.anonaddy.com](mailto:contact@gaya.anonaddy.com).
+To report a bug or request a feature, [open an issue](https://github.com/kacigaya/crocode/issues).
+Issues are public. Remove tokens, private keys, and private code from logs before you send them.
+
 ## License
 
 [Apache License 2.0](LICENSE)

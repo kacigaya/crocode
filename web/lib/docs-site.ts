@@ -1,5 +1,6 @@
 export const DOCS_SITE_URL = "https://kacigaya.github.io/crocode";
 export const DOCS_URL = `${DOCS_SITE_URL}/docs/`;
+export const CONTACT_EMAIL = "contact@gaya.anonaddy.com";
 
 export function canonicalDocUrl(path: string) {
   return `${DOCS_SITE_URL}${path.replace(/\/$/, "")}/`;

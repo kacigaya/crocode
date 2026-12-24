@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { CodeBlock } from "@/components/code-block";
 import type { DocHref } from "./docs-nav";
-import { asset, DOCS_URL } from "./docs-site";
+import { asset, CONTACT_EMAIL, DOCS_URL } from "./docs-site";
 
 export interface DocSection {
   id: string;
@@ -63,6 +63,13 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         <p>The bot posts a <code>COMMENT</code> review. It never approves a pull request or requests changes. A person must check each suggestion before applying it.</p>
         <p>Before the agent runs, OpenGrep scans the changed files in an offline sandbox. The agent receives the results on added lines as hints and reports only the ones it confirms. The review page lists them in the <strong>Static analysis</strong> tab. The bundled opengrep-rules use LGPL-2.1 with the Commons Clause, which does not grant the right to sell a service built mainly on them. See the <a href="https://github.com/kacigaya/crocode/blob/main/docker/README.md#opengrep-rules-license">image notes</a>.</p>
         <p>Use the <Link href="/docs/api-reference">REST API</Link> to read installations and findings. Use <Link href="/docs/development">the development guide</Link> to build and test CroCode.</p>
+      </>,
+    },
+    {
+      id: "support", title: "Support",
+      content: <>
+        <p>For help with CroCode, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. To report a bug or request a feature, <a href="https://github.com/kacigaya/crocode/issues">open a GitHub issue</a>.</p>
+        <p>Issues are public. Remove tokens, private keys, and private code from logs before you send them.</p>
       </>,
     },
   ],
