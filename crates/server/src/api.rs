@@ -611,10 +611,11 @@ async fn request_review(
     let repos = github::user_installation_repos(&client, id)
         .await
         .map_err(github_error)?;
-    if !repos.contains(&body.repo) {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "repository not found"));
-    }
-    let pull = github::user_pull_head(&client, &body.repo, body.number)
+    let repo = repos
+        .iter()
+        .find(|repo| repo.eq_ignore_ascii_case(&body.repo))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "repository not found"))?;
+    let pull = github::user_pull_head(&client, repo, body.number)
         .await
         .map_err(github_error)?;
     if pull.state != "open" {
@@ -628,7 +629,7 @@ async fn request_review(
         &db::NewReview {
             installation_id: id,
             repo_id: pull.base.repo.id,
-            repo_full_name: &body.repo,
+            repo_full_name: repo,
             pr_number: body.number,
             pr_title: &pull.title,
             head_sha: &pull.head.sha,
@@ -648,7 +649,7 @@ async fn request_review(
     };
     state.pulls.remove(&(token.key(), id));
     tracing::info!(
-        repo = %body.repo,
+        repo = %repo,
         number = body.number,
         user = %access.user.login,
         status,
@@ -750,16 +751,15 @@ async fn installation_pull(
 ) -> ApiResult<github::PullDetail> {
     let (installation, _) = load_installation(&state, &access, id).await?;
     let repo = format!("{owner}/{repo}");
-    if !github::valid_repo_name(&repo)
-        || number < 1
-        || !owner.eq_ignore_ascii_case(&installation.account_login)
-    {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "pull request not found",
-        ));
+    let not_found = || ApiError::new(StatusCode::NOT_FOUND, "pull request not found");
+    if !github::valid_repo_name(&repo) || number < 1 {
+        return Err(not_found());
     }
-    live_pull(&state, &token, &repo, number).await
+    let pull = live_pull(&state, &token, &repo, number).await?;
+    if pull.owner_id != installation.account_id {
+        return Err(not_found());
+    }
+    Ok(pull)
 }
 
 async fn live_pull(

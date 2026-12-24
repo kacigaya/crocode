@@ -103,4 +103,16 @@ describe("server API transport", () => {
       ).rejects.toThrow("Invalid API path");
     }
   });
+  test("accepts repository names with two dots", async () => {
+    const fetcher: typeof fetch = Object.assign(async () => Response.json([]), {
+      preconnect: fetch.preconnect,
+    });
+    for (const path of [
+      "/api/v1/installations/1/pulls/acme/foo..bar/7",
+      "/api/v1/installations/1/reviews?repo=acme%2Ffoo..bar&pr=7",
+    ])
+      expect(
+        await apiRequest<unknown[]>("http://api", "token", path, {}, fetcher),
+      ).toEqual([]);
+  });
 });

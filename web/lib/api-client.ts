@@ -28,7 +28,7 @@ export async function apiRequest<T>(
 ): Promise<T> {
   if (
     !path.startsWith("/api/v1/") ||
-    path.includes("..") ||
+    path.split("?")[0].split("/").includes("..") ||
     path.includes("\\") ||
     path.includes("#")
   )

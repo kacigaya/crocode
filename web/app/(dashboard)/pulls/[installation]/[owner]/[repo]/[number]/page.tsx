@@ -21,6 +21,7 @@ import { ApiError } from "@/lib/api-client";
 import { validInstallationId } from "@/lib/format";
 import {
   canRequestReviews,
+  pickReviews,
   pullFacts,
   pullNotice,
   pullVerdict,
@@ -70,13 +71,11 @@ export default async function PullRequestPage({
     livePull(`/api/v1/installations/${id}/pulls/${repo}/${number}`),
   ]);
   const query = new URLSearchParams({ repo, pr: number, limit: "50" });
-  if (pull?.repo_id) query.set("repo_id", String(pull.repo_id));
+  if (pull) query.set("repo_id", String(pull.repo_id));
   const reviews = await api<Review[]>(
     `/api/v1/installations/${id}/reviews?${query}`,
   );
-  const latest = reviews.at(0);
-  const succeeded = reviews.filter((review) => review.status === "succeeded");
-  const shown = succeeded.at(0);
+  const { latest, shown, succeeded } = pickReviews(reviews, pull?.head_sha);
   const detail = shown
     ? await api<ReviewDetail>(`/api/v1/reviews/${shown.id}`)
     : null;
@@ -247,7 +246,7 @@ export default async function PullRequestPage({
               findings={findings}
               files={detail.files ?? []}
               blobUrl={`${webUrl}/${repo}/blob/${shown.head_sha}`}
-              showHistory={succeeded.length > 1}
+              showHistory={succeeded > 1}
             />
           )}
         </section>

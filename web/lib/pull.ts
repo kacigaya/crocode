@@ -46,6 +46,16 @@ export type PullNotice = {
   detail: string;
 };
 
+export function pickReviews(reviews: Review[], headSha: string | undefined) {
+  const succeeded = reviews.filter((review) => review.status === "succeeded");
+  const ofHead = (review: Review) => review.head_sha === headSha;
+  return {
+    latest: reviews.find(ofHead) ?? reviews.at(0),
+    shown: succeeded.find(ofHead) ?? succeeded.at(0),
+    succeeded: succeeded.length,
+  };
+}
+
 export function pullNotice(
   latest: Review | undefined,
   shown: Review | undefined,
@@ -72,7 +82,7 @@ export function pullNotice(
     return {
       kind: "outdated",
       title: "The branch has newer commits",
-      detail: `The newest review covers ${sha}. The branch is now at ${shortSha(pull.head_sha)}.${from}`,
+      detail: `${latest.status === "succeeded" ? `The newest review covers ${sha}.` : `The review of ${sha} ${latest.status === "failed" ? "failed" : `was ${latest.status}`}.`} The branch is now at ${shortSha(pull.head_sha)}.${from}`,
     };
   if (latest.status === "skipped")
     return {

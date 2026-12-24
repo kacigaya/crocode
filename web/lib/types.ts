@@ -186,7 +186,7 @@ export type OpenPull = {
 export type OpenPulls = { truncated: boolean; pulls: OpenPull[] };
 /** Live pull request details from GitHub. */
 export type PullDetail = {
-  repo_id: number | null;
+  repo_id: number;
   title: string;
   head_sha: string;
   state: "open" | "closed" | "merged";

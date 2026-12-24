@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  pickReviews,
   pullFacts,
   pullNotice,
   pullVerdict,
@@ -45,6 +46,13 @@ describe("pullNotice", () => {
     expect(notice?.title).toBe("The agent took too long");
     expect(notice?.detail).toContain("The findings below are from aaaaaaa.");
   });
+  test("does not say that a review without a result covers its commit", () => {
+    const detail = (status: Review["status"]) =>
+      pullNotice(review("b", status), done, pull("cccccccc"))?.detail;
+    expect(detail("failed")).toStartWith("The review of bbbb failed.");
+    expect(detail("skipped")).toStartWith("The review of bbbb was skipped.");
+    expect(detail("cancelled")).toStartWith("The review of bbbb was cancelled.");
+  });
   test("puts an active review before newer commits", () => {
     expect(kind(review("b", "running"), done, pull("cccccccc"))).toBe("active");
     expect(kind(review("b", "queued"), undefined, null)).toBe("active");
@@ -55,6 +63,27 @@ describe("pullNotice", () => {
     const cancelled = review("b", "cancelled", "superseded");
     expect(kind(cancelled, undefined, null)).toBe("stopped");
     expect(kind(undefined, undefined, pull("b"))).toBe("none");
+  });
+});
+
+test("prefers the reviews of the branch head after a force push", () => {
+  const [a, b] = [review("aaaaaaa", "succeeded"), review("bbbbbbb", "succeeded")];
+  expect(pickReviews([b, a], a.head_sha)).toEqual({
+    latest: a,
+    shown: a,
+    succeeded: 2,
+  });
+  expect(pickReviews([b, a], "ccccccc")).toMatchObject({ latest: b, shown: b });
+  expect(pickReviews([b, a], undefined)).toMatchObject({ latest: b, shown: b });
+  const failed = review("aaaaaaa", "failed");
+  expect(pickReviews([b, failed], failed.head_sha)).toMatchObject({
+    latest: failed,
+    shown: b,
+  });
+  expect(pickReviews([], "a")).toEqual({
+    latest: undefined,
+    shown: undefined,
+    succeeded: 0,
   });
 });
 

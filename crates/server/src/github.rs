@@ -732,7 +732,9 @@ pub async fn search_open_pulls(
 
 #[derive(Debug, Serialize)]
 pub struct PullDetail {
-    pub repo_id: Option<i64>,
+    pub repo_id: i64,
+    #[serde(skip)]
+    pub owner_id: i64,
     pub title: String,
     pub head_sha: String,
     /// `open`, `closed`, or `merged`.
@@ -757,13 +759,24 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         id: i64,
     }
     #[derive(Deserialize)]
+    struct Repo {
+        id: i64,
+        owner: Author,
+    }
+    #[derive(Deserialize)]
+    struct Base {
+        #[serde(rename = "ref")]
+        name: String,
+        repo: Repo,
+    }
+    #[derive(Deserialize)]
     struct Raw {
         title: String,
         state: String,
         merged: Option<bool>,
         draft: Option<bool>,
         user: Option<Author>,
-        base: GitRef,
+        base: Base,
         head: GitRef,
         additions: u64,
         deletions: u64,
@@ -778,7 +791,8 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         .get(format!("/repos/{repo}/pulls/{number}"), None::<&()>)
         .await?;
     Ok(PullDetail {
-        repo_id: raw.base.repo.map(|r| r.id),
+        repo_id: raw.base.repo.id,
+        owner_id: raw.base.repo.owner.id,
         title: raw.title,
         head_sha: raw.head.sha,
         state: if raw.merged == Some(true) {

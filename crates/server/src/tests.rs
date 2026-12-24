@@ -1836,10 +1836,9 @@ async fn pull_details_stay_inside_the_installation(pool: PgPool) {
     with_access(&state, "stranger", &[(2, true)]);
     for (path, token, expected) in [
         ("acme/api/7", "stranger", StatusCode::NOT_FOUND),
-        ("other/api/7", "member", StatusCode::NOT_FOUND),
         ("acme/api/0", "member", StatusCode::NOT_FOUND),
         ("acme/a%3Fb/7", "member", StatusCode::NOT_FOUND),
-        ("Acme/api/7", "member", StatusCode::BAD_GATEWAY),
+        ("acme/api/7", "member", StatusCode::BAD_GATEWAY),
     ] {
         let path = format!("/api/v1/installations/1/pulls/{path}");
         assert_eq!(
@@ -1920,12 +1919,30 @@ async fn pull_reviews_survive_a_rename_and_ignore_name_case(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "needs DATABASE_URL"]
-async fn a_github_rate_limit_does_not_hide_the_pull_request(pool: PgPool) {
+async fn pull_details_follow_the_github_answer(pool: PgPool) {
     use axum::response::IntoResponse;
     installation(&pool, 1).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let owner = match uri.path() {
+            "/repos/renamed/api/pulls/3" => Some(101),
+            "/repos/other/api/pulls/3" => Some(999),
+            _ => None,
+        };
+        if let Some(owner) = owner {
+            return axum::Json(json!({
+                "title": "Fix login", "state": "open", "merged": false, "draft": false,
+                "user": {"login": "octocat", "id": 1},
+                "base": {"ref": "main", "sha": "b", "repo": {
+                    "id": 10, "owner": {"login": "x", "id": owner}
+                }},
+                "head": {"ref": "fix", "sha": "h", "repo": null},
+                "additions": 1, "deletions": 0, "changed_files": 1, "commits": 1,
+                "created_at": "2026-11-01T09:00:00Z"
+            }))
+            .into_response();
+        }
         let body = axum::Json(json!({"message": "Forbidden"}));
         if uri.path().ends_with("/1") {
             let limited = [("x-ratelimit-remaining", "0")];
@@ -1940,9 +1957,19 @@ async fn a_github_rate_limit_does_not_hide_the_pull_request(pool: PgPool) {
         ..state(pool)
     };
     with_access(&state, "member", &[(1, false)]);
-    for (number, expected) in [(1, StatusCode::BAD_GATEWAY), (2, StatusCode::NOT_FOUND)] {
-        let path = format!("/api/v1/installations/1/pulls/acme/api/{number}");
-        assert_eq!(call(&state, "GET", &path, "member").await.0, expected);
+    for (pull, expected) in [
+        ("acme/api/1", StatusCode::BAD_GATEWAY),
+        ("acme/api/2", StatusCode::NOT_FOUND),
+        ("renamed/api/3", StatusCode::OK),
+        ("other/api/3", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/api/v1/installations/1/pulls/{pull}");
+        let (status, body) = call(&state, "GET", &path, "member").await;
+        assert_eq!(status, expected, "{pull}");
+        if status == StatusCode::OK {
+            assert_eq!(body["repo_id"], 10);
+            assert_eq!(body["head_sha"], "h");
+        }
     }
     server.abort();
 }
