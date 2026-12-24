@@ -1,6 +1,20 @@
 # syntax=docker/dockerfile:1
+FROM rust:1.97.1-bookworm AS manifests
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates/core/Cargo.toml crates/core/
+COPY crates/server/Cargo.toml crates/server/
+RUN sed -i 's/^version = .*/version = "0.0.0"/' Cargo.toml \
+    && sed -i '/^name = "crocode-/{n;s/.*/version = "0.0.0"/}' Cargo.lock \
+    && mkdir crates/core/src crates/server/src \
+    && touch crates/core/src/lib.rs \
+    && echo 'fn main() {}' > crates/server/src/main.rs
+
 FROM rust:1.97.1-bookworm AS build
 WORKDIR /src
+COPY --from=manifests /src ./
+RUN cargo build --locked --release --bin crocode \
+    && cargo clean --release -p crocode-core -p crocode-server
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY migrations ./migrations
