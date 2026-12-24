@@ -51,6 +51,7 @@ let canAdmin = true;
 let empty = false;
 let pullsFail = false;
 let vulnerabilitiesFail = false;
+let reviewSummary = '<script>alert("summary")</script>';
 const calls: string[] = [];
 const patches: unknown[] = [];
 const mock = Bun.serve({
@@ -205,7 +206,7 @@ const mock = Bun.serve({
             },
           ],
         },
-        summary: '<script>alert("summary")</script>',
+        summary: reviewSummary,
         findings: ["low", "high"].map((severity, i) => ({
           id: `finding-${i}`,
           path: "src/auth.rs",
@@ -643,8 +644,14 @@ try {
   });
   assert.equal(retry.headers.get("location"), `/reviews/${reviewId}?done=retry`);
   assert.deepEqual(controls, [`/api/v1/reviews/${reviewId}/retry`]);
-  review.status = "succeeded";
+  review.status = "skipped";
   review.error = null;
+  reviewSummary = "too many changed lines (5000 > 3000)";
+  assert.match(
+    await (await get(`/reviews/${reviewId}`)).text(),
+    /Reason: too many changed lines \(5000 &gt; 3000\)/,
+  );
+  review.status = "succeeded";
   assert.match(await (await get("/reviews/invalid")).text(), /Page not found/);
   empty = true;
   assert.match(
