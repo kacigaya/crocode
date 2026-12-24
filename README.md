@@ -4,9 +4,16 @@
 
 <h1 align="center">CroCode</h1>
 
-CroCode is a self-hosted GitHub App that reviews pull requests with Claude Code,
-Codex, or OpenCode. It posts inline comments with severity and suggested fixes.
-You can use a [Claude or ChatGPT subscription](#agents) without an API key.
+<p align="center">
+  <strong>Self-hostable AI code review for GitHub.</strong>
+  <br>
+  <strong>Use your Claude Code or Codex subscription. No API key needed.</strong>
+  <br>
+   <em>CroCode runs Claude Code,
+  Codex, or OpenCode in a read-only container, checks every finding against
+  the diff, and posts inline review comments with severity and suggested
+  fixes.</em>
+</p>
 
 <p align="center">
   <a href="https://www.rust-lang.org/"><img alt="Rust 1.89 or newer" src="https://shieldcn.dev/badge/Rust-1.89%2B-dea584.svg?variant=branded&amp;logo=rust"></a>
