@@ -425,20 +425,29 @@ async fn on_review_comment(state: &AppState, body: &[u8]) -> anyhow::Result<&'st
             return Ok("apply: no contents write");
         }
     };
-    let message = apply_suggestion(&gh, slug, number, thread, &e.comment.user).await?;
+    let request = db::NewFixRequest {
+        comment_id: thread,
+        installation_id: installation.id,
+        repo_id,
+        repo_full_name: repo,
+        pr_number: number,
+    };
+    let message = apply_suggestion(state, &gh, slug, &request, &e.comment.user).await?;
     gh.reply(number, thread, &message).await?;
     Ok("suggestion handled")
 }
 
-/// Commits the suggestion in CroCode comment `thread` to the pull request
-/// branch. Returns the reply for the thread.
+/// Commits the suggestion in a CroCode comment to the pull request branch, or
+/// queues `request` when the comment has no code. Returns the reply for the
+/// thread.
 async fn apply_suggestion(
+    state: &AppState,
     gh: &RepoClient,
     slug: &str,
-    number: i64,
-    thread: i64,
+    request: &db::NewFixRequest<'_>,
     user: &Author,
 ) -> anyhow::Result<String> {
+    let (number, thread) = (request.pr_number, request.comment_id);
     if !gh.can_push(&user.login).await? {
         return Ok("Only users with write access can apply suggestions.".into());
     }
@@ -453,6 +462,7 @@ async fn apply_suggestion(
         return Ok("CroCode cannot push to a fork. Apply the suggestion on GitHub instead.".into());
     }
     let comment = gh.review_comment(thread).await?;
+    let range = comment.range();
     let bot = format!("{slug}[bot]");
     if !comment
         .user
@@ -462,16 +472,19 @@ async fn apply_suggestion(
     }
     let suggestion = parse_suggestion(&comment.body);
     let fix = parse_fix(&comment.body);
-    if suggestion.is_none() && fix.is_none() {
-        return Ok("This comment has no suggested change.".into());
-    }
-    let range = match (comment.line, comment.side.as_deref()) {
-        (Some(end), Some("RIGHT")) => Some((comment.start_line.unwrap_or(end), end)),
-        _ => None,
-    };
     // A fix names its own lines, so it does not need the comment position.
-    if suggestion.is_some() && range.is_none() {
+    if fix.is_none() && range.is_none() {
         return Ok("This comment is outdated. Request a new review.".into());
+    }
+    if suggestion.is_none() && fix.is_none() {
+        return Ok(if db::request_fix(&state.db, request).await? {
+            format!(
+                "This comment has no code yet. CroCode is writing it. \
+                 Check the code, then reply `@{slug} apply` again to commit it."
+            )
+        } else {
+            "CroCode is already writing the code for this comment.".into()
+        });
     }
     let Some((text, blob)) = gh.file(&comment.path, &pull.head.sha).await? else {
         return Ok("The file no longer exists.".into());

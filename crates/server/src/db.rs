@@ -289,7 +289,10 @@ pub async fn claim_review(
             SELECT r.id FROM reviews r
             WHERE r.status = 'queued' AND r.run_after <= now()
               AND (SELECT count(*) FROM reviews x
-                   WHERE x.installation_id = r.installation_id AND x.status = 'running') < $2
+                   WHERE x.installation_id = r.installation_id AND x.status = 'running')
+                + (SELECT count(*) FROM fix_requests f
+                   WHERE f.installation_id = r.installation_id
+                     AND f.locked_by IS NOT NULL AND f.run_after > now()) < $2
             ORDER BY r.run_after
             FOR UPDATE SKIP LOCKED
             LIMIT 1)
@@ -300,6 +303,125 @@ pub async fn claim_review(
     .bind(max_per_installation)
     .fetch_optional(db)
     .await
+}
+
+pub struct NewFixRequest<'a> {
+    pub comment_id: i64,
+    pub installation_id: i64,
+    pub repo_id: i64,
+    pub repo_full_name: &'a str,
+    pub pr_number: i64,
+}
+
+/// Queues code generation for a finding comment. Returns false when the
+/// comment is already queued.
+pub async fn request_fix(db: &Db, r: &NewFixRequest<'_>) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "INSERT INTO fix_requests (comment_id, installation_id, repo_id, repo_full_name, pr_number)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (comment_id) DO NOTHING",
+    )
+    .bind(r.comment_id)
+    .bind(r.installation_id)
+    .bind(r.repo_id)
+    .bind(r.repo_full_name)
+    .bind(r.pr_number as i32)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FixJob {
+    pub comment_id: i64,
+    pub installation_id: i64,
+    pub repo_id: i64,
+    pub repo_full_name: String,
+    pub pr_number: i32,
+    pub attempts: i32,
+}
+
+/// Claims the next due fix request, also one whose worker lost its lease.
+/// Shares the per-installation limit of `claim_review`.
+pub async fn claim_fix(
+    db: &Db,
+    worker: &str,
+    max_per_installation: i64,
+    lease: Duration,
+) -> sqlx::Result<Option<FixJob>> {
+    sqlx::query_as(
+        "UPDATE fix_requests SET attempts = attempts + 1, locked_by = $1,
+                run_after = now() + make_interval(secs => $3)
+         WHERE comment_id = (
+            SELECT f.comment_id FROM fix_requests f
+            WHERE f.run_after <= now()
+              AND (SELECT count(*) FROM reviews x
+                   WHERE x.installation_id = f.installation_id AND x.status = 'running')
+                + (SELECT count(*) FROM fix_requests x
+                   WHERE x.installation_id = f.installation_id
+                     AND x.locked_by IS NOT NULL AND x.run_after > now()) < $2
+            ORDER BY f.run_after
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1)
+         RETURNING comment_id, installation_id, repo_id, repo_full_name, pr_number, attempts",
+    )
+    .bind(worker)
+    .bind(max_per_installation)
+    .bind(lease.as_secs_f64())
+    .fetch_optional(db)
+    .await
+}
+
+/// Extends the lease. Returns false when another worker has the request.
+pub async fn extend_fix(
+    db: &Db,
+    comment_id: i64,
+    worker: &str,
+    lease: Duration,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE fix_requests SET run_after = now() + make_interval(secs => $3)
+         WHERE comment_id = $1 AND locked_by = $2",
+    )
+    .bind(comment_id)
+    .bind(worker)
+    .bind(lease.as_secs_f64())
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Puts a fix request back in the queue. `count_attempt` is false on shutdown.
+pub async fn retry_fix(
+    db: &Db,
+    comment_id: i64,
+    worker: &str,
+    delay: Duration,
+    count_attempt: bool,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE fix_requests SET locked_by = NULL,
+                attempts = CASE WHEN $4 THEN attempts ELSE GREATEST(attempts - 1, 0) END,
+                run_after = now() + make_interval(secs => $3)
+         WHERE comment_id = $1 AND locked_by = $2",
+    )
+    .bind(comment_id)
+    .bind(worker)
+    .bind(delay.as_secs_f64())
+    .bind(count_attempt)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Removes a finished request. Returns false when another worker has it.
+pub async fn finish_fix(db: &Db, comment_id: i64, worker: &str) -> sqlx::Result<bool> {
+    let result = sqlx::query("DELETE FROM fix_requests WHERE comment_id = $1 AND locked_by = $2")
+        .bind(comment_id)
+        .bind(worker)
+        .execute(db)
+        .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// Refreshes the lease. Returns false when the review is no longer ours,

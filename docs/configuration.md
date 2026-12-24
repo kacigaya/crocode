@@ -383,6 +383,11 @@ Some fixes need lines outside the commented range, such as a missing import. Git
 For these, CroCode shows a diff of the same file under the finding. The same reply commits it.
 CroCode commits a diff only when every removed line still matches the file. It can then also apply on an outdated comment.
 A fix never changes another file. The dashboard does not show the diff.
+
+If the comment has no code, the first reply does not commit. The worker runs an agent on that finding and adds the code to the comment.
+Check the code, then send the same reply again to commit it.
+The agent run counts toward `CROCODE_MAX_PER_INSTALLATION`. The dashboard does not show the run or its token usage.
+If the fix needs another file, or if the finding is wrong, CroCode replies with the reason and adds no code.
 After the commit, CroCode resolves the review thread.
 CroCode then replies in the thread with the commit or the reason it did not apply.
 If GitHub refuses to resolve the thread, the commit stays and the thread stays open.

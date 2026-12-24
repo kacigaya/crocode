@@ -17,6 +17,7 @@ mod api;
 mod db;
 mod digest;
 mod eval;
+mod fix;
 mod github;
 mod models;
 mod review;

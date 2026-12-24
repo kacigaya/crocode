@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use crate::agents::{self, Agent, RESULT_FILE, valid_model};
 use crate::github::{NewComment, NewReview, PullFile, RepoClient, status_code};
 use crate::sandbox::RunError;
-use crate::settings::FallbackAgent;
+use crate::settings::{FallbackAgent, Settings};
 use crate::{AppState, db};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -99,30 +99,7 @@ pub async fn execute(
         return skip("draft pull request");
     }
 
-    // Repository config wins over installation settings, which win over the
-    // server default. A repository agent choice also resets the model.
-    let (agent_name, model) = match config.agent.as_deref() {
-        Some(agent) => (Some(agent), config.model.clone()),
-        None => (
-            installation.agent.as_deref(),
-            config.model.clone().or(installation.model.clone()),
-        ),
-    };
-    let agent = match agent_name {
-        Some(name) => name
-            .parse::<Agent>()
-            .map_err(|e| ReviewError::Permanent(e.to_string()))?,
-        None => settings.default_agent,
-    };
-    if !settings.agents.contains(&agent) {
-        return Err(ReviewError::Permanent(format!(
-            "agent {} is not enabled on this server",
-            agent.name()
-        )));
-    }
-    if model.as_deref().is_some_and(|m| !valid_model(m)) {
-        return Err(ReviewError::Permanent("invalid model name".into()));
-    }
+    let (agent, model) = select_agent(settings, &config, &installation)?;
 
     let files = gh.files(number, config.max_files).await?;
     if files.len() > config.max_files {
@@ -232,91 +209,26 @@ pub async fn execute(
         ci.as_deref().unwrap_or_default(),
         &boundary,
     );
-    let mut agent = agent;
-    let mut model = model;
-    let mut fallback_used = false;
-    let mut agent_ms: i64 = 0;
-    let mut usage = agents::Usage::default();
-    let agent_review = loop {
-        if cancel.is_cancelled() {
-            return Err(ReviewError::Cancelled);
-        }
-        // Keep token snapshots and refreshes under one lock across workers.
-        let _auth_lock = if agent == Agent::Codex {
-            if let Some(directory) = &settings.codex_auth_dir {
-                Some(lock_codex_auth(&state.db, directory, cancel).await?)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        db::set_review_agent(&state.db, job.id, worker, agent.name(), model.as_deref()).await?;
-        info!(review = %job.id, agent = agent.name(), "agent started");
-        let attempt = crate::runner::run(
-            settings,
-            crate::runner::Request {
-                agent,
-                model: model.as_deref(),
-                work_dir: &work.path,
-                name: format!("crocode-{}", job.id.simple()),
-                prompt: text.clone(),
-                secrets: vec![gh.token().to_owned()],
-            },
-            cancel,
-        )
-        .await
-        .map_err(|err| match err {
-            RunError::Cancelled => ReviewError::Cancelled,
-            other => ReviewError::Retry(anyhow!(other)),
-        })?;
-        agent_ms = agent_ms.saturating_add(attempt.duration_ms);
-        usage.add(attempt.usage);
-        info!(review = %job.id, agent = agent.name(),
-            turns = attempt.telemetry.turns,
-            api_duration_ms = attempt.telemetry.api_duration_ms,
-            permission_denials = attempt.telemetry.permission_denials,
-            "agent activity");
-        let stdout = attempt.stdout;
-        let stderr = attempt.stderr;
-        match attempt.review {
-            Ok(review) => break review,
-            Err(err) => {
-                if let Some(next) = fallback_for_limit(
-                    agent,
-                    settings.fallback_agent,
-                    fallback_used,
-                    &stdout,
-                    &stderr,
-                ) {
-                    warn!(review = %job.id, agent = agent.name(), fallback = next.name(),
-                        "agent usage limit reached; starting fallback");
-                    agent = next;
-                    model = None;
-                    fallback_used = true;
-                    // A partial result from the first agent must not be read by the fallback.
-                    match tokio::fs::remove_file(output_dir.join(RESULT_FILE)).await {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(ReviewError::Retry(error.into())),
-                    }
-                    continue;
-                }
-                let tail: String = stderr
-                    .chars()
-                    .rev()
-                    .take(500)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                return Err(ReviewError::Retry(anyhow!(
-                    "{err:#} (exit ok: {}; stderr: {tail})",
-                    attempt.success
-                )));
-            }
-        }
-    };
+    let AgentRun {
+        review: agent_review,
+        agent,
+        model,
+        agent_ms,
+        usage,
+    } = run_agent(
+        state,
+        AgentRequest {
+            review: Some((job.id, worker)),
+            agent,
+            model,
+            work_dir: &work.path,
+            name: format!("crocode-{}", job.id.simple()),
+            prompt: text,
+            token: gh.token(),
+        },
+        cancel,
+    )
+    .await?;
 
     let validated = finding::validate(
         agent_review,
@@ -411,6 +323,169 @@ pub async fn execute(
         summary,
         agent,
         model: usage.model.clone().or(model),
+        agent_ms,
+        usage,
+    })
+}
+
+/// Agent and model for a repository.
+pub(crate) fn select_agent(
+    settings: &Settings,
+    config: &RepoConfig,
+    installation: &db::Installation,
+) -> Result<(Agent, Option<String>), ReviewError> {
+    // Repository config wins over installation settings, which win over the
+    // server default. A repository agent choice also resets the model.
+    let (agent_name, model) = match config.agent.as_deref() {
+        Some(agent) => (Some(agent), config.model.clone()),
+        None => (
+            installation.agent.as_deref(),
+            config.model.clone().or(installation.model.clone()),
+        ),
+    };
+    let agent = match agent_name {
+        Some(name) => name
+            .parse::<Agent>()
+            .map_err(|e| ReviewError::Permanent(e.to_string()))?,
+        None => settings.default_agent,
+    };
+    if !settings.agents.contains(&agent) {
+        return Err(ReviewError::Permanent(format!(
+            "agent {} is not enabled on this server",
+            agent.name()
+        )));
+    }
+    if model.as_deref().is_some_and(|m| !valid_model(m)) {
+        return Err(ReviewError::Permanent("invalid model name".into()));
+    }
+    Ok((agent, model))
+}
+
+pub(crate) struct AgentRequest<'a> {
+    /// Review ID and worker. The review row records the agent.
+    pub review: Option<(uuid::Uuid, &'a str)>,
+    pub agent: Agent,
+    pub model: Option<String>,
+    pub work_dir: &'a Path,
+    pub name: String,
+    pub prompt: String,
+    /// Redacted from the agent output.
+    pub token: &'a str,
+}
+
+pub(crate) struct AgentRun {
+    pub review: finding::AgentReview,
+    pub agent: Agent,
+    pub model: Option<String>,
+    pub agent_ms: i64,
+    pub usage: agents::Usage,
+}
+
+/// Runs the agent, and the fallback agent when the first one hits its limit.
+pub(crate) async fn run_agent(
+    state: &AppState,
+    request: AgentRequest<'_>,
+    cancel: &CancellationToken,
+) -> Result<AgentRun, ReviewError> {
+    let settings = &state.settings;
+    let AgentRequest {
+        review: row,
+        mut agent,
+        mut model,
+        work_dir,
+        name,
+        prompt,
+        token,
+    } = request;
+    let mut fallback_used = false;
+    let mut agent_ms: i64 = 0;
+    let mut usage = agents::Usage::default();
+    let review = loop {
+        if cancel.is_cancelled() {
+            return Err(ReviewError::Cancelled);
+        }
+        // Keep token snapshots and refreshes under one lock across workers.
+        let _auth_lock = if agent == Agent::Codex {
+            if let Some(directory) = &settings.codex_auth_dir {
+                Some(lock_codex_auth(&state.db, directory, cancel).await?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some((id, worker)) = row {
+            db::set_review_agent(&state.db, id, worker, agent.name(), model.as_deref()).await?;
+        }
+        info!(run = %name, agent = agent.name(), "agent started");
+        let attempt = crate::runner::run(
+            settings,
+            crate::runner::Request {
+                agent,
+                model: model.as_deref(),
+                work_dir,
+                name: name.clone(),
+                prompt: prompt.clone(),
+                secrets: vec![token.to_owned()],
+            },
+            cancel,
+        )
+        .await
+        .map_err(|err| match err {
+            RunError::Cancelled => ReviewError::Cancelled,
+            other => ReviewError::Retry(anyhow!(other)),
+        })?;
+        agent_ms = agent_ms.saturating_add(attempt.duration_ms);
+        usage.add(attempt.usage);
+        info!(run = %name, agent = agent.name(),
+            turns = attempt.telemetry.turns,
+            api_duration_ms = attempt.telemetry.api_duration_ms,
+            permission_denials = attempt.telemetry.permission_denials,
+            "agent activity");
+        let stdout = attempt.stdout;
+        let stderr = attempt.stderr;
+        match attempt.review {
+            Ok(review) => break review,
+            Err(err) => {
+                if let Some(next) = fallback_for_limit(
+                    agent,
+                    settings.fallback_agent,
+                    fallback_used,
+                    &stdout,
+                    &stderr,
+                ) {
+                    warn!(run = %name, agent = agent.name(), fallback = next.name(),
+                        "agent usage limit reached; starting fallback");
+                    agent = next;
+                    model = None;
+                    fallback_used = true;
+                    // A partial result from the first agent must not be read by the fallback.
+                    match tokio::fs::remove_file(work_dir.join("output").join(RESULT_FILE)).await {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(ReviewError::Retry(error.into())),
+                    }
+                    continue;
+                }
+                let tail: String = stderr
+                    .chars()
+                    .rev()
+                    .take(500)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                return Err(ReviewError::Retry(anyhow!(
+                    "{err:#} (exit ok: {}; stderr: {tail})",
+                    attempt.success
+                )));
+            }
+        }
+    };
+    Ok(AgentRun {
+        review,
+        agent,
+        model,
         agent_ms,
         usage,
     })
@@ -855,28 +930,23 @@ fn fence(text: &str) -> String {
 }
 
 pub fn comment_body(f: &Finding, slug: Option<&str>) -> String {
-    let mut body = finding_markdown(f, None);
-    if let Some(suggestion) = &f.suggestion {
-        if let Some(slug) = slug {
-            body.push_str(&format!(
-                "\n\n<sub>Reply `@{slug} apply` to commit this suggestion.</sub>"
-            ));
-        }
-        let fence = fence(suggestion);
-        body.push_str(&format!(
-            "\n\n{fence}suggestion\n{}\n{fence}",
-            suggestion.trim_end_matches('\n')
-        ));
-    } else if let Some(fix) = &f.fix {
-        if let Some(slug) = slug {
-            body.push_str(&format!(
-                "\n\n<sub>Reply `@{slug} apply` to commit this fix.</sub>"
-            ));
-        }
-        let fence = fence(fix);
-        body.push_str(&format!("\n\n{fence}diff\n{fix}\n{fence}"));
-    }
-    body
+    let code = code_block(f.suggestion.as_deref(), f.fix.as_deref(), slug);
+    finding_markdown(f, None) + &code
+}
+
+/// End of a finding comment that `parse_suggestion` or `parse_fix` reads.
+/// Empty when there is no code.
+pub fn code_block(suggestion: Option<&str>, fix: Option<&str>, slug: Option<&str>) -> String {
+    let (noun, kind, code) = match (suggestion, fix) {
+        (Some(code), _) => ("suggestion", "suggestion", code.trim_end_matches('\n')),
+        (None, Some(code)) => ("fix", "diff", code),
+        (None, None) => return String::new(),
+    };
+    let hint = slug.map_or_else(String::new, |slug| {
+        format!("\n\n<sub>Reply `@{slug} apply` to commit this {noun}.</sub>")
+    });
+    let fence = fence(code);
+    format!("{hint}\n\n{fence}{kind}\n{code}\n{fence}")
 }
 
 /// Lines of the fenced `kind` block that ends a `comment_body`.
@@ -1177,7 +1247,7 @@ impl Drop for WorkDir {
     }
 }
 
-async fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
+pub(crate) async fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await?;
     Ok(())
@@ -1189,7 +1259,7 @@ async fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
 /// command line. Symlinks become plain files so a link cannot point the agent
 /// at files outside the repository. `.git` is removed after checkout.
 /// Returns false when the head moved to another commit.
-async fn checkout(
+pub(crate) async fn checkout(
     state: &AppState,
     gh: &RepoClient,
     number: i64,

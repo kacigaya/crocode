@@ -112,7 +112,7 @@ impl RepoConfig {
     }
 }
 
-pub(crate) fn truncate_chars(text: &mut String, max: usize) {
+pub fn truncate_chars(text: &mut String, max: usize) {
     if let Some((index, _)) = text.char_indices().nth(max) {
         text.truncate(index);
     }
