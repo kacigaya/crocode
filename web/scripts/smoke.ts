@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
-import { createAuth } from "../lib/auth-config";
+import { createAuth, REMEMBER_TTL, SESSION_TTL } from "../lib/auth-config";
 import { DOCS_PAGES } from "../lib/docs-nav";
 
 const secret = randomBytes(32).toString("hex");
@@ -297,6 +297,14 @@ async function signInCookies(expiresIn: number) {
     assert.equal(callback.status, 302);
     assert.equal(callback.headers.get("location"), "/installations");
     const cookies = cookieHeader(callback);
+    const maxAge = (name: string) =>
+      callback.headers
+        .getSetCookie()
+        .find((cookie) => cookie.startsWith(`crocode.${name}=`))
+        ?.match(/Max-Age=(\d+)/i)?.[1];
+    assert.equal(maxAge("session_token"), String(REMEMBER_TTL));
+    assert.equal(maxAge("session_data"), String(SESSION_TTL));
+    assert.equal(maxAge("account_data"), String(SESSION_TTL));
     const session = await auth.api.getSession({
       headers: new Headers({ Cookie: cookies }),
     });
@@ -694,6 +702,30 @@ try {
   response = await get("/?error=constructor", null);
   assert.match(await response.text(), /GitHub sign-in could not finish/);
 
+  console.log("Checking automatic sign-in renewal");
+  const remembered = sessionCookie
+    .split("; ")
+    .find((cookie) => cookie.startsWith("crocode.session_token="))!;
+  response = await get("/installations", remembered);
+  assert.equal(response.headers.get("location"), "/");
+  response = await get("/", remembered);
+  assert.equal(response.headers.get("location"), "/sign-in");
+  response = await get("/sign-in", remembered);
+  assert.match(
+    response.headers.get("location") ?? "",
+    /^https:\/\/github\.com\/login\/oauth\/authorize\?/,
+  );
+  assert.ok(
+    response.headers
+      .getSetCookie()
+      .some((cookie) => /^crocode\.oauth_state=.+HttpOnly/i.test(cookie)),
+    "Renewal sets the OAuth state cookie",
+  );
+  for (const path of ["/?error=access_denied", "/?auth=expired"])
+    assert.equal((await get(path, remembered)).status, 200, "No renewal loop");
+  response = await get("/sign-in", null);
+  assert.equal(response.headers.get("location"), "/");
+
   console.log("Checking sign-in action");
   const landing = await (await get("/", null)).text();
   const signInForm = actionForm(landing, "Sign in with GitHub");
@@ -758,7 +790,7 @@ try {
       `Sign-out clears ${name}`,
     );
   console.log(
-    "PASS: standalone runtime; public docs, static analysis tab, agent health, review retry, digest settings, Better Auth GitHub flow, landing, installations, overview, open pull requests and GitHub failure, vulnerabilities, fix priority queue and repository pages, settings and models, admin guard, pagination, review escaping, empty/404/401, expired token, disabled token endpoints, sign-in and sign-out actions.",
+    "PASS: standalone runtime; public docs, static analysis tab, agent health, review retry, digest settings, Better Auth GitHub flow, landing, installations, overview, open pull requests and GitHub failure, vulnerabilities, fix priority queue and repository pages, settings and models, admin guard, pagination, review escaping, empty/404/401, expired token, disabled token endpoints, sign-in renewal, sign-in and sign-out actions.",
   );
 } catch (error) {
   console.error(output, calls);

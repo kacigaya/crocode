@@ -11,7 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { readSession } from "@/lib/auth";
+import { hasSignedInBefore, readSession } from "@/lib/auth";
 import { setupAvailable } from "@/lib/config";
 import { DOCS_URL } from "@/lib/docs-site";
 import { signIn } from "./auth-actions";
@@ -45,7 +45,10 @@ export default async function Home({
   const { auth, error } = await searchParams;
   // `auth` is set when the API refused the token; stay here so the user can
   // sign in again instead of looping back to the dashboard.
-  if (!auth && !error && (await readSession())) redirect("/installations");
+  if (!auth && !error) {
+    if (await readSession()) redirect("/installations");
+    if (await hasSignedInBefore()) redirect("/sign-in");
+  }
   // Better Auth sends OAuth failures back as `?error=<code>`.
   const problem = auth ?? error;
   const message = problem

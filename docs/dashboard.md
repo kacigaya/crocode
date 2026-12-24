@@ -73,7 +73,12 @@ Real email addresses are not read into the session.
 
 Sessions last eight hours, the lifetime of a GitHub App user access token.
 Token refresh is disabled. GitHub rotates refresh tokens, and a server
-component cannot save the new cookie. Sign in again after expiry.
+component cannot save the new cookie.
+The session token cookie lasts 30 days, but it grants no access without the
+eight-hour session data. If only that cookie remains, `/` redirects to `/sign-in`,
+which starts GitHub sign-in again. GitHub returns without a prompt while the user
+is signed in there and the App is still authorized. Sign-out removes the cookie.
+A failed renewal shows the landing page with an error, so it does not loop.
 Changing `BETTER_AUTH_SECRET` ends all existing sessions.
 Better Auth telemetry is off. Do not set `BETTER_AUTH_TELEMETRY`.
 Without a database, Better Auth also writes each sign-in to an in-memory store.
@@ -83,7 +88,7 @@ Rate-limit `/api/auth/*` at the reverse proxy if you need it.
 
 Every API request uses bearer authentication, a 15-second timeout, and no cache.
 An expired token or an API 401 response sends the user to `/?auth=expired`.
-Sign-in and sign-out are Server Actions. Both require an Origin header that
+The sign-in and sign-out buttons are Server Actions. Both require an Origin header that
 matches `BETTER_AUTH_URL`. A reverse proxy must preserve the public Host or
 X-Forwarded-Host value.
 

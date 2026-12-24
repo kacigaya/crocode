@@ -384,7 +384,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
       id: "sign-in", title: "Sign in with GitHub",
       content: <>
         <p>Open your CroCode address and select <strong>Sign in with GitHub</strong>. App installation and user authorization are separate actions. You must authorize user access to use the dashboard.</p>
-        <p>Sessions last eight hours. Sign in again after expiry. CroCode keeps tokens in encrypted, httpOnly cookies. Browser code does not receive them.</p>
+        <p>Sessions last eight hours. After expiry, CroCode signs you in again through GitHub when you open it, for up to 30 days after your last sign-in or until you sign out. CroCode keeps tokens in encrypted, httpOnly cookies. Browser code does not receive them.</p>
       </>,
     },
     {

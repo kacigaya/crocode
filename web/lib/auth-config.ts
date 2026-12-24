@@ -5,6 +5,10 @@ import type { Env } from "./env";
 /** GitHub App user access tokens expire after 8 hours. */
 export const SESSION_TTL = 8 * 60 * 60;
 
+export const REMEMBER_TTL = 30 * 24 * 60 * 60;
+
+export const COOKIE_PREFIX = "crocode";
+
 /**
  * Stateless Better Auth: no database. The session and the GitHub account
  * (with its user access token) live in encrypted cookies.
@@ -22,7 +26,7 @@ export function createAuth(
     // auth.api; browser JavaScript must not.
     disabledPaths: ["/get-access-token", "/refresh-token"],
     session: {
-      expiresIn: SESSION_TTL,
+      expiresIn: REMEMBER_TTL,
       cookieCache: {
         enabled: true,
         strategy: "jwe",
@@ -31,7 +35,7 @@ export function createAuth(
       },
     },
     account: { storeStateStrategy: "cookie", storeAccountCookie: true },
-    advanced: { cookiePrefix: "crocode" },
+    advanced: { cookiePrefix: COOKIE_PREFIX },
     telemetry: { enabled: false },
     // OAuth failures go back to the sign-in page as `?error=<code>`.
     onAPIError: { errorURL: `${env.authUrl}/` },
@@ -50,7 +54,7 @@ export function createAuth(
         }),
         // GitHub rotates refresh tokens. A refresh during a server component
         // render cannot save the new cookie and would break the session, so
-        // an expired token sends the user back to sign in.
+        // an expired token sends the user through GitHub sign-in again.
         refreshAccessToken: async () => {
           throw new Error("Token refresh is disabled");
         },
