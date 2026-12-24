@@ -227,7 +227,11 @@ export default async function ReviewPage({
         >
           <Info aria-hidden="true" />
           <AlertTitle>{pending[0]}</AlertTitle>
-          <AlertDescription>{pending[1]}</AlertDescription>
+          <AlertDescription>
+            {review.status === "skipped" && summary
+              ? `Reason: ${summary}.`
+              : pending[1]}
+          </AlertDescription>
           {controls}
         </Alert>
       )}
