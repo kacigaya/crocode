@@ -13,7 +13,7 @@ export function SectionNav({
   links,
 }: {
   label: string;
-  links: { href: string; label: string }[];
+  links: { href: string; label: string; prefetch?: boolean }[];
 }) {
   const pathname = usePathname().replace(/\/$/, "");
   return (
@@ -24,7 +24,7 @@ export function SectionNav({
           render={
             <Link
               href={link.href}
-              prefetch={pathname === link.href ? undefined : true}
+              prefetch={link.prefetch}
               aria-current={pathname === link.href ? "page" : undefined}
             />
           }
