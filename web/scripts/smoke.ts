@@ -723,6 +723,20 @@ try {
   );
   for (const path of ["/?error=access_denied", "/?auth=expired"])
     assert.equal((await get(path, remembered)).status, 200, "No renewal loop");
+  const expiredSave = await submit(
+    "/installations/123/settings",
+    actionForm(
+      await (await get("/installations/123/settings")).text(),
+      'name="model"',
+    ),
+    { Cookie: remembered, Origin: origin },
+  );
+  assert.equal(expiredSave.headers.get("location"), "/");
+  assert.deepEqual(
+    expiredSave.headers.getSetCookie(),
+    [],
+    "An action after expiry keeps the renewal cookie",
+  );
   response = await get("/sign-in", null);
   assert.equal(response.headers.get("location"), "/");
 

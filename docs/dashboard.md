@@ -78,6 +78,7 @@ The session token cookie lasts 30 days, but it grants no access without the
 eight-hour session data. If only that cookie remains, `/` redirects to `/sign-in`,
 which starts GitHub sign-in again. GitHub returns without a prompt while the user
 is signed in there and the App is still authorized. Sign-out removes the cookie.
+A form sent after expiry is not saved. Send it again after the renewal.
 A failed renewal shows the landing page with an error, so it does not loop.
 Changing `BETTER_AUTH_SECRET` ends all existing sessions.
 Better Auth telemetry is off. Do not set `BETTER_AUTH_TELEMETRY`.
