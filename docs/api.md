@@ -253,6 +253,14 @@ The API uses GitHub search, last updated first, with at most 100 results.
 `truncated` is true when GitHub has more. `review` is the newest CroCode review
 of the pull request, or `null`. A GitHub failure returns `502`.
 
+### `GET /api/v1/installations/{id}/pulls/{owner}/{repo}/{number}`
+
+Live details of one pull request, read with the user token. It works without a review.
+The response is the same as for `GET /api/v1/reviews/{id}/pull`.
+
+The API returns `404` when `owner` is not the installation account or GitHub does not
+show the pull request to the user, and `502` for other GitHub failures.
+
 ### `POST /api/v1/installations/{id}/review-requests`
 
 Requests a review of the current head commit of an open pull request.
@@ -306,7 +314,7 @@ The worker check results include a **CI checks** row with the state of the head 
 Each finding's `body` includes its confidence and reason.
 Scores range from 0 to 100. They are agent estimates, not measured probabilities.
 Missing or invalid scores show as “Not reported.” Older reviews keep their original text.
-No separate confidence fields are added to the API response.
+The confidence of a finding is only in its `body`.
 
 ```json
 {
@@ -323,15 +331,34 @@ No separate confidence fields are added to the API response.
       "title": "Token compared with ==",
       "body": "Explanation",
       "suggestion": "replacement code or null",
-      "published": true
+      "published": true,
+      "review_count": 2,
+      "posted": true
     }
   ],
   "files": [
     { "path": "src/auth.rs", "patch": "@@ -118,3 +118,4 @@ ..." }
   ],
-  "sast": { "status": "completed", "results": [] }
+  "sast": { "status": "completed", "results": [] },
+  "assessment": {
+    "gaps": ["OpenGrep timed out"],
+    "files_included": 11,
+    "files_total": 12,
+    "ci": { "passed": 9, "failed": 0, "running": 0 },
+    "confidence": 82
+  }
 }
 ```
+
+`published` tells if this review posted the finding. `posted` tells if any review of the
+pull request posted it, because a repeated finding is posted one time only.
+`review_count` is the number of succeeded reviews of the pull request, up to this one,
+that reported the finding. A changed title or changed code starts a new count.
+
+`assessment` holds facts that the worker recorded when the review succeeded.
+It is `null` for other states and for reviews from before migration `0008_review_assessment.sql`.
+`gaps` lists what the review did not check. `ci` counts the check runs at review time, and is
+`null` when CroCode could not read them. `confidence` is the agent estimate from 0 to 100, or `null`.
 
 `sast` holds the static analysis results that the agent received as hints:
 
@@ -364,6 +391,8 @@ Live pull request details from GitHub, read with the user token.
 
 ```json
 {
+  "title": "Add login",
+  "head_sha": "abc123...",
   "state": "open",
   "draft": false,
   "author": "octocat",

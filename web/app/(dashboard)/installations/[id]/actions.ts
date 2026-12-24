@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { validInstallationId } from "@/lib/format";
+import { pullPath, validRepo } from "@/lib/pull";
 import { DEFAULT_AGENT, type Agents, type Installation } from "@/lib/types";
 
 export async function saveSettings(id: string, form: FormData): Promise<never> {
@@ -61,15 +62,19 @@ export async function requestReview(
   id: string,
   repo: string,
   number: number,
+  returnTo: "installation" | "pull",
 ): Promise<never> {
   if (
     !validInstallationId(id) ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+    !validRepo(repo) ||
     !Number.isSafeInteger(number) ||
     number < 1
   )
     notFound();
-  const target = `/installations/${id}`;
+  const target =
+    returnTo === "pull"
+      ? pullPath(id, repo, number)
+      : `/installations/${id}`;
   let status: string;
   try {
     ({ status } = await api<{ status: string }>(

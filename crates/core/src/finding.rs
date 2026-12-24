@@ -93,8 +93,12 @@ pub struct Confidence {
 }
 
 impl Confidence {
+    fn is_valid(&self) -> bool {
+        self.score <= 100 && !self.reason.trim().is_empty()
+    }
+
     fn text(value: Option<Self>) -> String {
-        match value.filter(|c| c.score <= 100 && !c.reason.trim().is_empty()) {
+        match value.filter(Self::is_valid) {
             Some(c) => {
                 let mut reason = sanitize_text(&c.reason);
                 truncate_chars(&mut reason, 600);
@@ -239,6 +243,7 @@ pub struct Validated {
     /// Sorted by severity, highest first.
     pub findings: Vec<Finding>,
     pub dropped: usize,
+    pub confidence: Option<u8>,
 }
 
 /// Validates agent findings against the pull request diff.
@@ -266,10 +271,16 @@ pub fn validate(
         &review.checks_not_run,
         NO_GAPS_REPORTED,
     );
+    let confidence = review
+        .confidence
+        .as_ref()
+        .filter(|c| c.is_valid())
+        .map(|c| c.score);
     summary.push_str("\n\n#### Confidence\n\n- ");
     summary.push_str(&Confidence::text(review.confidence));
     let mut out = Validated {
         summary,
+        confidence,
         ..Default::default()
     };
     let mut by_fingerprint: BTreeMap<String, Finding> = BTreeMap::new();
@@ -704,6 +715,7 @@ mod tests {
             out.summary
                 .contains("72/100 (agent estimate). Callers checked.")
         );
+        assert_eq!(out.confidence, Some(72));
         let body = &out.findings[0].body;
         assert!(body.contains("95/100"));
         assert!(body.contains("@\u{200B}team <\u{200B}img> !\\[x]"));

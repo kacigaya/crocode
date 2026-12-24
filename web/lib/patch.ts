@@ -19,7 +19,7 @@ export function filePatch(path: string, patch: string): string | null {
   return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${body}\n`;
 }
 
-const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 
 /**
  * Lines `start` to `end` of the new file, as far as the patch shows them.
@@ -36,8 +36,8 @@ export function newSideLines(
   for (const raw of patch.replace(/\n$/, "").split("\n")) {
     const hunk = HUNK.exec(raw);
     if (hunk) {
-      next = Number(hunk[1]);
-      remaining = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      next = Number(hunk[2]);
+      remaining = hunk[3] === undefined ? 1 : Number(hunk[3]);
       continue;
     }
     if (remaining === 0 || next === 0 || raw.startsWith("-") || raw.startsWith("\\")) continue;
@@ -54,4 +54,39 @@ export function newSideLines(
     out.push(line);
   }
   return out;
+}
+
+export function patchExcerpt(
+  patch: string,
+  start: number,
+  end: number,
+  context = 3,
+): string | null {
+  if (newSideLines(patch, end, end) === null) return null;
+  let rows: { text: string; old: number; next: number }[] = [];
+  let old = 0;
+  let next = 0;
+  for (const raw of patch.replace(/\n$/, "").split("\n")) {
+    const hunk = HUNK.exec(raw);
+    if (hunk) {
+      if (next > end) break;
+      rows = [];
+      old = Number(hunk[1]);
+      next = Number(hunk[2]);
+      continue;
+    }
+    if (raw.startsWith("\\")) continue;
+    rows.push({ text: raw || " ", old, next });
+    if (!raw.startsWith("+")) old += 1;
+    if (!raw.startsWith("-")) next += 1;
+  }
+  const kept = rows.filter(
+    (row) => row.next >= start - context && row.next <= end + context,
+  );
+  const size = (other: string) =>
+    kept.filter(({ text }) => !text.startsWith(other)).length;
+  return [
+    `@@ -${kept[0].old},${size("+")} +${kept[0].next},${size("-")} @@`,
+    ...kept.map(({ text }) => text),
+  ].join("\n");
 }

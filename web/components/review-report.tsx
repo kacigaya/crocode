@@ -43,8 +43,9 @@ function Content({ blocks, title }: { blocks: ReportBlock[]; title: string }) {
   });
 }
 
-export function ReviewReport({ text, className }: { text: string; className?: string }) {
-  const sections = parseReviewReport(text);
+export function ReviewReport({ text, only, className }: { text: string; only?: string; className?: string }) {
+  const sections = parseReviewReport(text).filter((section) => !only || section.title === only);
+  if (only && sections.length === 0) return null;
   return <div className={cn("min-w-0 space-y-6 break-words text-pretty text-sm leading-relaxed text-muted-foreground", className)}>
     {sections.map((section, index) => section.title === "Checks performed (agent report)" ?
       <details key={index} className="rounded-lg border border-border p-4">
@@ -52,7 +53,7 @@ export function ReviewReport({ text, className }: { text: string; className?: st
         <div className="mt-4 space-y-3"><Content blocks={section.blocks} title={section.title} /></div>
       </details> :
       <section key={index} aria-label={section.title || "Review details"} className="space-y-3">
-        {section.title && <h2 className="font-medium text-foreground">{section.title}</h2>}
+        {section.title && !only && <h2 className="font-medium text-foreground">{section.title}</h2>}
         <Content blocks={section.blocks} title={section.title} />
       </section>
     )}

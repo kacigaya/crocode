@@ -10,6 +10,8 @@ use crocode_core::config::{CONFIG_PATH, RepoConfig};
 use crocode_core::diff::FileDiff;
 use crocode_core::finding::{self, Category, Finding, Severity, ValidationOptions};
 use crocode_core::prompt::{self, CiCheck, CiState, PromptFile};
+use serde::Serialize;
+use serde_json::json;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -33,6 +35,7 @@ pub enum Outcome {
         /// Time in agent processes, including a fallback run.
         agent_ms: i64,
         usage: agents::Usage,
+        assessment: serde_json::Value,
     },
     Skipped(String),
 }
@@ -244,6 +247,13 @@ pub async fn execute(
     let ci = ci_checks(state, job).await;
     let summary = assessment_summary(&validated, &coverage, sast_status, ci.as_deref());
     let verdict = assess(&validated, &coverage, sast_status);
+    let assessment = json!(Assessment {
+        gaps: gaps(&validated, &coverage, sast_status),
+        files_included: coverage.included,
+        files_total: coverage.total,
+        ci: ci.as_deref().map(CiCounts::new),
+        confidence: validated.confidence,
+    });
     let seen = db::published_fingerprints(&state.db, job.repo_id, number, job.id).await?;
     // Findings that an earlier attempt of this review posted keep their rows.
     let own = db::review_published_fingerprints(&state.db, job.id).await?;
@@ -325,6 +335,7 @@ pub async fn execute(
         model: usage.model.clone().or(model),
         agent_ms,
         usage,
+        assessment,
     })
 }
 
@@ -578,7 +589,34 @@ fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -> Verdict {
+#[derive(Debug, Serialize)]
+struct Assessment {
+    gaps: Vec<String>,
+    files_included: usize,
+    files_total: usize,
+    ci: Option<CiCounts>,
+    confidence: Option<u8>,
+}
+
+#[derive(Debug, Serialize)]
+struct CiCounts {
+    passed: usize,
+    failed: usize,
+    running: usize,
+}
+
+impl CiCounts {
+    fn new(checks: &[CiCheck]) -> Self {
+        let count = |state| checks.iter().filter(|c| c.state == state).count();
+        Self {
+            passed: count(CiState::Passed),
+            failed: count(CiState::Failed),
+            running: count(CiState::Running),
+        }
+    }
+}
+
+fn gaps(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -> Vec<String> {
     let mut gaps = Vec::new();
     let scan_gap = match sast_status {
         "completed" => None,
@@ -607,6 +645,11 @@ fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -
             count(review.dropped, "agent finding")
         ));
     }
+    gaps
+}
+
+fn assess(review: &finding::Validated, coverage: &Coverage, sast_status: &str) -> Verdict {
+    let gaps = gaps(review, coverage, sast_status);
     let manual = format!("Review these gaps manually: {}.", gaps.join("; "));
     let (emoji, icon, label, recommendation) = match review.findings.first() {
         Some(top) => (
@@ -1758,6 +1801,40 @@ mod tests {
         assert!(body.contains("codex · Commit abcdef1 · CroCode ran no code or tests."));
         let all = review_body(&report("", clean(), Agent::Codex), &findings, true);
         assert_eq!(all.matches(link).count(), 2);
+    }
+
+    #[test]
+    fn assessment_names_gaps_and_counts_ci() {
+        let coverage = Coverage {
+            total: 3,
+            included: 1,
+            removed: 1,
+            unavailable: 1,
+            ..Default::default()
+        };
+        let review = finding::Validated::default();
+        assert!(gaps(&review, &full(1), "completed").is_empty());
+        assert_eq!(
+            gaps(&review, &coverage, "timed_out"),
+            [
+                "OpenGrep timed out",
+                "1 file without a usable patch or path",
+                "1 file deleted and not reviewed"
+            ]
+        );
+        let check = |state| CiCheck {
+            name: "ci".into(),
+            state,
+        };
+        let counts = CiCounts::new(&[
+            check(CiState::Passed),
+            check(CiState::Passed),
+            check(CiState::Failed),
+        ]);
+        assert_eq!(
+            json!(counts),
+            json!({"passed": 2, "failed": 1, "running": 0})
+        );
     }
 
     #[test]

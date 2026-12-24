@@ -727,6 +727,8 @@ pub async fn search_open_pulls(
 
 #[derive(Debug, Serialize)]
 pub struct PullDetail {
+    pub title: String,
+    pub head_sha: String,
     /// `open`, `closed`, or `merged`.
     pub state: String,
     pub draft: bool,
@@ -750,6 +752,7 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
     }
     #[derive(Deserialize)]
     struct Raw {
+        title: String,
         state: String,
         merged: Option<bool>,
         draft: Option<bool>,
@@ -769,6 +772,8 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         .get(format!("/repos/{repo}/pulls/{number}"), None::<&()>)
         .await?;
     Ok(PullDetail {
+        title: raw.title,
+        head_sha: raw.head.sha,
         state: if raw.merged == Some(true) {
             "merged".into()
         } else {

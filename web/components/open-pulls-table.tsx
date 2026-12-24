@@ -1,4 +1,3 @@
-import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { Avatar } from "@/components/brand";
 import { RequestReviewButton } from "@/components/request-review-button";
@@ -14,17 +13,16 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { accountAvatar } from "@/lib/avatar";
+import { pullPath } from "@/lib/pull";
 import type { OpenPull } from "@/lib/types";
 
 /** Open pull requests with the state of their newest CroCode review. */
 export function OpenPullsTable({
   pulls,
-  webUrl,
   installationId,
   canRequest,
 }: {
   pulls: OpenPull[];
-  webUrl: string;
   installationId: number;
   canRequest: boolean;
 }) {
@@ -41,19 +39,16 @@ export function OpenPullsTable({
         {pulls.map((pull) => (
           <TableRow key={`${pull.repo_full_name}#${pull.number}`}>
             <TableCell className="w-full max-w-0 whitespace-normal py-3 sm:w-auto sm:max-w-md">
-              <a
-                href={`${webUrl}/${pull.repo_full_name}/pull/${pull.number}`}
-                className="group inline-flex max-w-full items-center gap-1.5 rounded-sm font-medium leading-5 hover:underline"
+              <Link
+                href={pullPath(
+                  installationId,
+                  pull.repo_full_name,
+                  pull.number,
+                )}
+                className="line-clamp-2 w-fit break-words rounded-sm font-medium leading-5 hover:underline sm:line-clamp-1"
               >
-                <span className="line-clamp-2 break-words sm:line-clamp-1">
-                  {pull.title}
-                </span>
-                <ExternalLink
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                />
-                <span className="sr-only">(opens GitHub)</span>
-              </a>
+                {pull.title}
+              </Link>
               <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                 {pull.author && (
                   <span className="contents" title={pull.author}>

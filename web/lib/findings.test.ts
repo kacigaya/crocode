@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findingsHeadline, groupFindings } from "./findings";
+import { findingsHeadline, groupFindings, severityCounts } from "./findings";
 import type { Finding, Severity } from "./types";
 
 const finding = (path: string, severity: Severity): Finding => ({
@@ -13,6 +13,8 @@ const finding = (path: string, severity: Severity): Finding => ({
   body: "Body",
   suggestion: null,
   published: false,
+  review_count: 1,
+  posted: false,
 });
 
 test("groups findings by file, worst severity first, then path", () => {
@@ -39,4 +41,10 @@ test("headline counts findings and names the worst severity", () => {
       finding("c.rs", "high"),
     ]),
   ).toBe("3 findings, 2 high");
+});
+
+test("lists severity counts, worst first", () => {
+  expect(
+    severityCounts([finding("a", "low"), finding("b", "high"), finding("c", "low")]),
+  ).toBe("1 high, 2 low");
 });

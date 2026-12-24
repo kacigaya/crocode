@@ -93,6 +93,8 @@ export type Finding = {
   body: string;
   suggestion: string | null;
   published: boolean;
+  review_count: number;
+  posted: boolean;
 };
 /** GitHub PR patch of one file with findings, stored at review time. */
 export type ReviewFile = { path: string; patch: string };
@@ -110,6 +112,13 @@ export type Sast = {
   status: "completed" | "partial" | "failed" | "timed_out" | null;
   results: SastResult[];
 };
+export type Assessment = {
+  gaps: string[];
+  files_included: number;
+  files_total: number;
+  ci: { passed: number; failed: number; running: number } | null;
+  confidence: number | null;
+};
 export type ReviewDetail = {
   review: Review;
   summary: string | null;
@@ -118,6 +127,7 @@ export type ReviewDetail = {
   files?: ReviewFile[];
   /** Absent from APIs older than static analysis. */
   sast?: Sast;
+  assessment?: Assessment | null;
 };
 
 export type NameCount = { name: string; count: number };
@@ -175,6 +185,8 @@ export type OpenPull = {
 export type OpenPulls = { truncated: boolean; pulls: OpenPull[] };
 /** Live pull request details from GitHub. */
 export type PullDetail = {
+  title: string;
+  head_sha: string;
   state: "open" | "closed" | "merged";
   draft: boolean;
   author: string | null;

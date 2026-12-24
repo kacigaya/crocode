@@ -495,6 +495,7 @@ pub struct Finish<'a> {
     pub input_tokens: Option<i64>,
     pub cached_input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    pub assessment: Option<serde_json::Value>,
 }
 
 /// Sets a final state. Has no effect when the review is no longer ours.
@@ -503,7 +504,8 @@ pub async fn finish_review(db: &Db, id: Uuid, worker: &str, f: &Finish<'_>) -> s
         "UPDATE reviews SET status = $3, summary = $4, error = $5,
                 agent = COALESCE($6, agent), model = COALESCE($7, model),
                 agent_duration_ms = $8, input_tokens = $9, cached_input_tokens = $10,
-                output_tokens = $11, finished_at = now(), locked_by = NULL
+                output_tokens = $11, assessment = $12, finished_at = now(),
+                locked_by = NULL
          WHERE id = $1 AND status = 'running' AND locked_by = $2",
     )
     .bind(id)
@@ -517,6 +519,7 @@ pub async fn finish_review(db: &Db, id: Uuid, worker: &str, f: &Finish<'_>) -> s
     .bind(f.input_tokens)
     .bind(f.cached_input_tokens)
     .bind(f.output_tokens)
+    .bind(&f.assessment)
     .execute(db)
     .await?;
     Ok(())
@@ -611,7 +614,7 @@ const RESET_REVIEW: &str = "status = 'queued', attempts = 0, run_after = now(),
     created_at = now(), started_at = NULL, finished_at = NULL, heartbeat_at = NULL,
     locked_by = NULL, error = NULL, summary = NULL, agent = NULL, model = NULL,
     agent_duration_ms = NULL, input_tokens = NULL, cached_input_tokens = NULL,
-    output_tokens = NULL, sast_status = NULL";
+    output_tokens = NULL, sast_status = NULL, assessment = NULL";
 
 /// Queues a failed or cancelled review again with fresh attempts. Only the
 /// newest review of a pull request qualifies, and only while no other review
@@ -1239,6 +1242,8 @@ pub struct FindingRow {
     pub body: String,
     pub suggestion: Option<String>,
     pub published: bool,
+    pub review_count: i64,
+    pub posted: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -1247,17 +1252,35 @@ pub struct ReviewFileRow {
     pub patch: String,
 }
 
-pub async fn review_contents(
-    db: &Db,
-    review_id: Uuid,
-) -> sqlx::Result<(Vec<FindingRow>, Vec<ReviewFileRow>, Sast)> {
+#[derive(Debug, Serialize)]
+pub struct ReviewContents {
+    pub findings: Vec<FindingRow>,
+    /// PR patches of the files with findings. Empty for older reviews.
+    pub files: Vec<ReviewFileRow>,
+    /// OpenGrep results that the agent received as hints.
+    pub sast: Sast,
+    pub assessment: Option<serde_json::Value>,
+}
+
+pub async fn review_contents(db: &Db, review_id: Uuid) -> sqlx::Result<ReviewContents> {
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
     let findings = sqlx::query_as(
-        "SELECT id, path, start_line, line, severity, category, title, body, suggestion, published
-         FROM findings WHERE review_id = $1
+        "WITH pull AS (
+             SELECT f.fingerprint, bool_or(f.published) AS posted,
+                    count(DISTINCT f.review_id) FILTER (
+                        WHERE r.status = 'succeeded' AND r.created_at <= this.created_at
+                    ) AS review_count
+             FROM reviews this
+             JOIN reviews r ON r.repo_id = this.repo_id AND r.pr_number = this.pr_number
+             JOIN findings f ON f.review_id = r.id
+             WHERE this.id = $1
+             GROUP BY f.fingerprint)
+         SELECT id, path, start_line, line, severity, category, title, body, suggestion, published,
+                review_count, posted
+         FROM findings JOIN pull USING (fingerprint) WHERE review_id = $1
          ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
                                 WHEN 'low' THEN 3 ELSE 4 END, path, line",
     )
@@ -1269,12 +1292,12 @@ pub async fn review_contents(
             .bind(review_id)
             .fetch_all(&mut *tx)
             .await?;
-    let status: Option<String> =
-        sqlx::query_scalar("SELECT sast_status FROM reviews WHERE id = $1")
+    let (status, assessment) =
+        sqlx::query_as("SELECT sast_status, assessment FROM reviews WHERE id = $1")
             .bind(review_id)
             .fetch_optional(&mut *tx)
             .await?
-            .flatten();
+            .unwrap_or_default();
     let results = sqlx::query_as(
         "SELECT rule_id, path, line, end_line, severity, message
          FROM sast_results WHERE review_id = $1 ORDER BY position",
@@ -1283,7 +1306,12 @@ pub async fn review_contents(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok((findings, files, Sast { status, results }))
+    Ok(ReviewContents {
+        findings,
+        files,
+        sast: Sast { status, results },
+        assessment,
+    })
 }
 
 #[derive(Debug, sqlx::FromRow)]

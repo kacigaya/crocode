@@ -408,7 +408,8 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
     {
       id: "reviews", title: "Read a review",
       content: <>
-        <p>Open a review from the installation overview. The header shows the pull request state, author, branches, and size from GitHub. Under it, a headline gives the number of findings and the worst severity. The <strong>Findings</strong> tab shows each finding in its diff. Use the severity filter to show one severity. The <strong>Summary</strong> tab shows the agent summary. A list beside the findings links to each file. On small screens, use <strong>Jump to a file</strong>. The <strong>Run</strong> tab shows the run details, such as agent, model, tokens, and attempts, and every review of the pull request.</p>
+        <p>Select a pull request title in the installation overview to open its page. It shows the findings of the newest finished review, how many reviews reported each finding, and what CroCode did not check. A message tells you when the branch has newer commits, or when a review is active or failed. Admins can request a review there.</p>
+        <p>Open one review from <strong>Recent reviews</strong> or from the pull request page. The header shows the pull request state, author, branches, and size from GitHub. Under it, a headline gives the number of findings and the worst severity. The <strong>Findings</strong> tab shows each finding in its diff. Use the severity filter to show one severity. The <strong>Summary</strong> tab shows the agent summary. A list beside the findings links to each file. On small screens, use <strong>Jump to a file</strong>. The <strong>Run</strong> tab shows the run details, such as agent, model, tokens, and attempts, and every review of the pull request.</p>
         <Table headings={["Status", "Meaning"]} rows={[
           ["queued", "Waiting for a worker."], ["running", "A worker claimed the job."],
           ["succeeded", "The review finished."], ["failed", "The job failed."],
@@ -510,6 +511,7 @@ export const DOCS_CONTENT: Record<DocHref, DocSection[]> = {
         ["GET", <code key="reviews">/api/v1/installations/{"{id}"}/reviews</code>, "Review history, newest first. Filter by repo and pr."],
         ["GET", <code key="stats">/api/v1/installations/{"{id}"}/stats</code>, "Review totals for the last 30 days."],
         ["GET", <code key="pulls">/api/v1/installations/{"{id}"}/pulls</code>, "Open pull requests with their newest review."],
+        ["GET", <code key="pull">/api/v1/installations/{"{id}"}/pulls/{"{owner}"}/{"{repo}"}/{"{number}"}</code>, "Live details of one pull request, with or without a review."],
         ["POST", <code key="review-request">/api/v1/installations/{"{id}"}/review-requests</code>, "Request a review of a pull request head. Requires can_admin."],
         ["GET", <code key="app-access">/api/v1/installations/{"{id}"}/app-access</code>, "GitHub App permissions and events that are missing."],
         ["GET", <code key="review">/api/v1/reviews/{"{id}"}</code>, "One review with its summary and findings."],

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parsePatchFiles } from "@pierre/diffs";
-import { filePatch, newSideLines } from "./patch";
+import { filePatch, newSideLines, patchExcerpt } from "./patch";
 
 const patch = [
   "@@ -14,4 +14,4 @@ def list_users():",
@@ -56,5 +56,38 @@ describe("newSideLines", () => {
   test("returns null outside the patch", () => {
     expect(newSideLines(patch, 17, 17)).toBeNull();
     expect(newSideLines(patch, 29, 30)).toBeNull();
+  });
+});
+
+describe("patchExcerpt", () => {
+  const long = [
+    "@@ -1,2 +1,2 @@",
+    " first",
+    "-old",
+    "+new",
+    "@@ -10,7 +10,8 @@ fn f() {",
+    ...["a", "b", "c", "d"].map((line) => ` ${line}`),
+    "-e",
+    "+E",
+    "+F",
+    " g",
+    " h",
+  ].join("\n");
+  test("keeps the lines around the range with a matching header", () => {
+    expect(patchExcerpt(long, 14, 14, 1)).toBe(
+      "@@ -13,2 +13,3 @@\n d\n-e\n+E\n+F",
+    );
+    expect(patchExcerpt(long, 2, 2)).toBe("@@ -1,2 +1,2 @@\n first\n-old\n+new");
+  });
+  test("numbers lines like the full patch", () => {
+    const excerpt = patchExcerpt(long, 15, 16, 1) ?? "";
+    for (let line = 14; line <= 17; line++)
+      expect(newSideLines(excerpt, line, line)).toEqual(
+        newSideLines(long, line, line),
+      );
+  });
+  test("returns null when the patch does not show the line", () => {
+    expect(patchExcerpt(long, 5, 5)).toBeNull();
+    expect(patchExcerpt("", 1, 1)).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileJump } from "@/components/file-jump";
 import { PageHeader } from "@/components/page-header";
+import { PullSummary } from "@/components/pull-summary";
 import { ReviewControls } from "@/components/review-controls";
 import { ReviewReport } from "@/components/review-report";
 import { ReviewFindings } from "@/components/review-findings";
@@ -34,16 +35,11 @@ import {
   type ReviewDetail,
 } from "@/lib/types";
 import { fileAnchor, findingsHeadline, groupFindings } from "@/lib/findings";
+import { pullPath, shortSha } from "@/lib/pull";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Review" };
 
-const pullState: Record<PullDetail["state"] | "draft", string> = {
-  open: "Open",
-  draft: "Draft",
-  merged: "Merged",
-  closed: "Closed",
-};
 /** States without findings to show and without a failure reason. */
 const waiting: Partial<Record<Review["status"], [string, string]>> = {
   queued: [
@@ -105,9 +101,6 @@ export default async function ReviewPage({
     process.env.GITHUB_WEB_URL?.trim() || "https://github.com"
   ).replace(/\/$/, "");
   const pullUrl = `${webUrl}/${review.repo_full_name}/pull/${review.pr_number}`;
-  const state = pull
-    ? pullState[pull.state === "open" && pull.draft ? "draft" : pull.state]
-    : null;
   const failure = explainReview(review);
   // Only the newest review of a pull request can run again.
   const newest = timeline[0]?.id === review.id;
@@ -162,31 +155,19 @@ export default async function ReviewPage({
             label: installation.account_login,
             href: `/installations/${installation.id}`,
           },
-          { label: `${review.repo_full_name}#${review.pr_number}` },
+          {
+            label: `${review.repo_full_name}#${review.pr_number}`,
+            href: pullPath(
+              installation.id,
+              review.repo_full_name,
+              review.pr_number,
+            ),
+          },
+          { label: `Review ${shortSha(review.head_sha)}` },
         ]}
         title={review.pr_title}
         description={
-          pull && (
-            <>
-              {state}
-              {pull.author && `, by ${pull.author}`}.{" "}
-              {pull.changed_files.toLocaleString("en")}{" "}
-              {pull.changed_files === 1 ? "file" : "files"} in {pull.commits}{" "}
-              {pull.commits === 1 ? "commit" : "commits"},{" "}
-              <span className="font-mono text-xs tabular-nums">
-                <span className="text-success-foreground">
-                  +{pull.additions.toLocaleString("en")}
-                </span>{" "}
-                <span className="text-destructive-foreground">
-                  −{pull.deletions.toLocaleString("en")}
-                </span>
-              </span>
-              , from{" "}
-              <span className="break-all font-mono text-xs">{pull.head_ref}</span>{" "}
-              into{" "}
-              <span className="break-all font-mono text-xs">{pull.base_ref}</span>
-            </>
-          )
+          pull && <PullSummary pull={pull} />
         }
         actions={
           <Button variant="outline" render={<a href={pullUrl} />}>

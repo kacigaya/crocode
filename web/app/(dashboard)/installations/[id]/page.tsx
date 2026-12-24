@@ -14,6 +14,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { api, optionalApi } from "@/lib/api";
 import { formatSeconds, validCursor, validInstallationId } from "@/lib/format";
+import { canRequestReviews, requestErrors, requestNotices } from "@/lib/pull";
 import {
   type Agents,
   type Installation,
@@ -24,17 +25,6 @@ import {
 } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Installation" };
-const requestNotices: Record<string, string> = {
-  queued:
-    "Review requested. CroCode reviews the current head commit, also on drafts.",
-  active: "A review of the current head commit is already queued or running.",
-};
-const requestErrors: Record<string, string> = {
-  forbidden: "Only an account owner or organization admin can request reviews.",
-  conflict:
-    "CroCode cannot review this pull request now. Reviews may be off, the pull request may be closed, or a cancelled run may still be stopping. Try again in a minute.",
-  api: "Cannot reach the CroCode API or GitHub. Try again.",
-};
 const PAGE_SIZE = 20;
 
 export default async function InstallationPage({
@@ -66,24 +56,17 @@ export default async function InstallationPage({
     optionalApi<OpenPulls>(`/api/v1/installations/${id}/pulls`),
     optionalApi<Agents>("/api/v1/agents"),
   ]);
-  const webUrl = (
-    process.env.GITHUB_WEB_URL?.trim() || "https://github.com"
-  ).replace(/\/$/, "");
   const oldest = reviews.at(-1)?.created_at;
   const finished = stats.succeeded + stats.failed;
   const attention =
     pulls?.pulls.filter((p) => !p.review || p.review.status === "failed") ??
     [];
-  const canRequest =
-    installation.can_admin &&
-    installation.settings.enabled &&
-    !installation.suspended;
+  const canRequest = canRequestReviews(installation);
   const pullsTable = (list: OpenPull[]) =>
     list.length > 0 && (
       <ShowMore total={list.length}>
         <OpenPullsTable
           pulls={list}
-          webUrl={webUrl}
           installationId={installation.id}
           canRequest={canRequest}
         />

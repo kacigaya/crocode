@@ -30,3 +30,13 @@ export function findingsHeadline(findings: Finding[]) {
   const count = findings.filter((f) => f.severity === worst).length;
   return `${findings.length} ${findings.length === 1 ? "finding" : "findings"}, ${count} ${worst}`;
 }
+
+export function severityCounts(findings: Finding[]) {
+  return SEVERITIES.map((severity) => ({
+    severity,
+    count: findings.filter((f) => f.severity === severity).length,
+  }))
+    .filter(({ count }) => count > 0)
+    .map(({ severity, count }) => `${count} ${severity}`)
+    .join(", ");
+}
