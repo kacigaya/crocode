@@ -1935,7 +1935,7 @@ async fn pull_details_follow_the_github_answer(pool: PgPool) {
                 "title": "Fix login", "state": "open", "merged": false, "draft": false,
                 "user": {"login": "octocat", "id": 1},
                 "base": {"ref": "main", "sha": "b", "repo": {
-                    "id": 10, "owner": {"login": "x", "id": owner}
+                    "id": 10, "full_name": "acme/core", "owner": {"login": "x", "id": owner}
                 }},
                 "head": {"ref": "fix", "sha": "h", "repo": null},
                 "additions": 1, "deletions": 0, "changed_files": 1, "commits": 1,
@@ -1968,6 +1968,7 @@ async fn pull_details_follow_the_github_answer(pool: PgPool) {
         assert_eq!(status, expected, "{pull}");
         if status == StatusCode::OK {
             assert_eq!(body["repo_id"], 10);
+            assert_eq!(body["repo_full_name"], "acme/core");
             assert_eq!(body["head_sha"], "h");
         }
     }

@@ -53,6 +53,7 @@ let pullsFail = false;
 let vulnerabilitiesFail = false;
 let pullStatus = 200;
 let pullHead = "abc123";
+let pullRepo = "acme/api";
 let reviewSummary = '<script>alert("summary")</script>';
 const calls: string[] = [];
 const patches: unknown[] = [];
@@ -184,6 +185,7 @@ const mock = Bun.serve({
       return pullStatus === 200
         ? Response.json({
             repo_id: 77,
+            repo_full_name: pullRepo,
             title: "<b>Live title</b>",
             head_sha: pullHead,
             state: "open",
@@ -524,6 +526,12 @@ try {
   assert.deepEqual(controls.splice(0), [
     "/api/v1/installations/123/review-requests",
   ]);
+  pullRepo = "acme/core";
+  const renamed = await (await get(pullPage)).text();
+  assert.match(renamed, /Request review of acme\/core#42/);
+  assert.match(renamed, /\/acme\/core\/pull\/42/);
+  assert.ok(!renamed.includes("Request review of acme/api#42"));
+  pullRepo = "acme/api";
   canAdmin = false;
   assert.ok(!(await (await get(pullPage)).text()).includes("Request review"));
   canAdmin = true;

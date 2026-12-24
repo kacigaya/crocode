@@ -258,6 +258,7 @@ of the pull request, or `null`. A GitHub failure returns `502`.
 
 Live details of one pull request, read with the user token. It works without a review.
 The response is the same as for `GET /api/v1/reviews/{id}/pull`.
+`repo_full_name` is the current name, which differs from the path after a repository rename.
 
 The API returns `404` when the repository does not belong to the installation account, which it
 checks by account ID, or GitHub does not show the pull request to the user, and `502` for other GitHub failures.
@@ -395,6 +396,7 @@ Live pull request details from GitHub, read with the user token.
 ```json
 {
   "repo_id": 987,
+  "repo_full_name": "acme/api",
   "title": "Add login",
   "head_sha": "abc123...",
   "state": "open",

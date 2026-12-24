@@ -63,13 +63,14 @@ export default async function PullRequestPage({
 }) {
   const { installation: id, owner, repo: name, number } = await params;
   const { requested, request_error } = await searchParams;
-  const repo = `${owner}/${name}`;
-  if (!validInstallationId(id) || !validRepo(repo) || !validPullNumber(number))
+  const path = `${owner}/${name}`;
+  if (!validInstallationId(id) || !validRepo(path) || !validPullNumber(number))
     notFound();
   const [installation, pull] = await Promise.all([
     api<Installation>(`/api/v1/installations/${id}`),
-    livePull(`/api/v1/installations/${id}/pulls/${repo}/${number}`),
+    livePull(`/api/v1/installations/${id}/pulls/${path}/${number}`),
   ]);
+  const repo = pull?.repo_full_name ?? path;
   const query = new URLSearchParams({ repo, pr: number, limit: "50" });
   if (pull) query.set("repo_id", String(pull.repo_id));
   const reviews = await api<Review[]>(

@@ -733,6 +733,7 @@ pub async fn search_open_pulls(
 #[derive(Debug, Serialize)]
 pub struct PullDetail {
     pub repo_id: i64,
+    pub repo_full_name: String,
     #[serde(skip)]
     pub owner_id: i64,
     pub title: String,
@@ -761,6 +762,7 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
     #[derive(Deserialize)]
     struct Repo {
         id: i64,
+        full_name: String,
         owner: Author,
     }
     #[derive(Deserialize)]
@@ -792,6 +794,7 @@ pub async fn user_pull(client: &Octocrab, repo: &str, number: i64) -> Result<Pul
         .await?;
     Ok(PullDetail {
         repo_id: raw.base.repo.id,
+        repo_full_name: raw.base.repo.full_name,
         owner_id: raw.base.repo.owner.id,
         title: raw.title,
         head_sha: raw.head.sha,
