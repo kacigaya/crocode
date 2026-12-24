@@ -15,7 +15,11 @@ You can use a [Claude or ChatGPT subscription](#agents) without an API key.
   <a href="https://github.com/kacigaya/crocode/blob/main/LICENSE"><img alt="Apache 2.0 License" src="https://shieldcn.dev/github/license/kacigaya/crocode.svg?variant=secondary"></a>
 </p>
 
-[Quick start](#quick-start) · [Documentation](https://kacigaya.github.io/crocode/docs/) · [Releases](https://github.com/kacigaya/crocode/releases)
+<p align="center">
+  <a href="#quick-start"><img alt="Quick start" src="https://shieldcn.dev/badge/Quick_start.svg?variant=secondary&amp;logo=ri:RiRocketLine"></a>
+  <a href="https://kacigaya.github.io/crocode/docs/"><img alt="Documentation" src="https://shieldcn.dev/badge/Documentation.svg?variant=secondary&amp;logo=ri:RiBookOpenLine"></a>
+  <a href="https://github.com/kacigaya/crocode/releases"><img alt="Releases" src="https://shieldcn.dev/badge/Releases.svg?variant=secondary&amp;logo=ri:RiPriceTag3Line"></a>
+</p>
 
 <p align="center">
   <picture>
