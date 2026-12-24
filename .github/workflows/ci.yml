@@ -123,7 +123,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           cache-from: type=gha,scope=server-${{ matrix.platform }}
-          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=server-{0},mode=min,ignore-error=true', matrix.platform) || '' }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=server-{0},mode=max,ignore-error=true', matrix.platform) || '' }}
       - name: Build sandbox image
         if: needs.changes.outputs.sandbox != 'false'
         uses: docker/build-push-action@v6

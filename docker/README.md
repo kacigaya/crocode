@@ -54,7 +54,9 @@ If you add a build input outside these paths, add it to the `changes` job.
 
 A pull request compares with its base. A push to `main` compares with the last commit that passed CI there, so a failed build is not skipped later.
 
-Each image and platform has its own GitHub Actions layer cache. Only runs on `main` write it. A Rust change still runs the full `cargo build`.
+Each image and platform has its own GitHub Actions layer cache. Only runs on `main` write it.
+The server image compiles the Rust dependencies in their own layer. A Rust change or a new release version compiles only the CroCode crates.
+A dependency change compiles everything. If you add a crate, copy its `Cargo.toml` in the `manifests` stage of `Dockerfile`.
 A new commit on a pull request cancels the older CI run.
 Runs on `main` always finish, because a release needs the checks of its commit.
 
