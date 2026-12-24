@@ -72,6 +72,9 @@ jobs:
 
   changes:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     outputs:
       server: ${{ steps.images.outputs.server }}
       sandbox: ${{ steps.images.outputs.sandbox }}
@@ -82,13 +85,15 @@ jobs:
       - name: Find changed image inputs
         id: images
         env:
-          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$BASE" != 'HEAD^1' ]; then
-            git fetch --depth=1 origin "$BASE" || true
+          base='HEAD^1'
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            base=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty') || true
+            git fetch --depth=1 origin "$base" || true
           fi
           changed() {
-            if git diff --quiet "$BASE" HEAD -- .github/workflows/ci.yml "$@"; then echo false; else echo true; fi
+            if git diff --quiet "$base" HEAD -- .github/workflows/ci.yml "$@"; then echo false; else echo true; fi
           }
           {
             echo "server=$(changed Dockerfile .dockerignore Cargo.toml Cargo.lock crates migrations)"
@@ -118,7 +123,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           cache-from: type=gha,scope=server-${{ matrix.platform }}
-          cache-to: type=gha,scope=server-${{ matrix.platform }},mode=min
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=server-{0},mode=min,ignore-error=true', matrix.platform) || '' }}
       - name: Build sandbox image
         if: needs.changes.outputs.sandbox != 'false'
         uses: docker/build-push-action@v6
@@ -127,4 +132,4 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           cache-from: type=gha,scope=sandbox-${{ matrix.platform }}
-          cache-to: type=gha,scope=sandbox-${{ matrix.platform }},mode=max
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=sandbox-{0},mode=min,ignore-error=true', matrix.platform) || '' }}

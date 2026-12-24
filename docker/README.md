@@ -52,9 +52,11 @@ The `changes` job selects the images to build:
 
 If you add a build input outside these paths, add it to the `changes` job.
 
-Each image and platform has its own GitHub Actions layer cache.
+A pull request compares with its base. A push to `main` compares with the last commit that passed CI there, so a failed build is not skipped later.
+
+Each image and platform has its own GitHub Actions layer cache. Only runs on `main` write it. A Rust change still runs the full `cargo build`.
 A new commit on a pull request cancels the older CI run.
-Runs on `main` always finish. Each push compares only its own commits, and a release needs the checks of its commit.
+Runs on `main` always finish, because a release needs the checks of its commit.
 
 ## Static analysis tools
 
