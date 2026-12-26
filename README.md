@@ -9,10 +9,8 @@
   <br>
   <strong>Use your Claude Code or Codex subscription. No API key needed.</strong>
   <br>
-   <em>CroCode runs Claude Code,
-  Codex, or OpenCode in a read-only container, checks every finding against
-  the diff, and posts inline review comments with severity and suggested
-  fixes.</em>
+  <em>Runs Claude Code, Codex, or OpenCode in a read-only container and posts
+  inline comments with severity and suggested fixes.</em>
 </p>
 
 <p align="center">
@@ -73,9 +71,9 @@ cp .env.example .env && chmod 600 .env
    sudo docker compose logs web | grep setup
    ```
 
-5. Open the link using your public address. Confirm the address and app name,
-   select **Create the GitHub App**, then confirm on GitHub. Install the app
-   on your repositories and sign in to the dashboard.
+5. Open the link using your public address. Check the address and app name, then
+   select **Create the GitHub App** and confirm on GitHub. Install the app on
+   your repositories and sign in to the dashboard.
 
 For guided setup in Claude Code or Codex, use the [crocode-setup skill](.agents/skills/crocode-setup/SKILL.md).
 For an existing app, follow [manual GitHub App setup](docs/github-app.md).
@@ -106,12 +104,12 @@ The example enables Claude Code and OpenCode. Before adding Codex to `CROCODE_AG
    requests changes. Confidence scores are the agent's estimates.
 
 To [review a draft or rerun a review](docs/configuration.md#request-a-review),
-mention `@<slug>` in a pull request comment or select **Request review** in the dashboard.
-Use your GitHub App's slug.
+mention `@<slug>` (your GitHub App's slug) in a pull request comment or select
+**Request review** in the dashboard.
 
 To [commit a suggested fix](docs/configuration.md#apply-a-suggestion), reply
-`@<slug> apply` to the inline comment. If the comment has no code, CroCode
-generates a fix first. Check it, then reply again to commit it.
+`@<slug> apply` to the inline comment. If it has no code, CroCode generates a
+fix first. Check it, then reply again to commit.
 
 ## Repository config
 
@@ -151,9 +149,9 @@ bun run build
 
 ## Support
 
-For help with CroCode, email [contact@gaya.anonaddy.com](mailto:contact@gaya.anonaddy.com).
-To report a bug or request a feature, [open an issue](https://github.com/kacigaya/crocode/issues).
-Issues are public. Remove tokens, private keys, and private code from logs before you send them.
+For help, email [contact@gaya.anonaddy.com](mailto:contact@gaya.anonaddy.com).
+For bugs and feature requests, [open a public issue](https://github.com/kacigaya/crocode/issues).
+Remove tokens, private keys, and private code from logs first.
 
 ## License
 
