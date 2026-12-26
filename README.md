@@ -101,7 +101,8 @@ The example enables Claude Code and OpenCode. Before adding Codex to `CROCODE_AG
    runs pull request code or tests.
 4. CroCode keeps only findings on the diff, redacts secrets, and posts a summary
    with inline comments for new findings. It never approves a pull request or
-   requests changes. Confidence scores are the agent's estimates.
+   requests changes. Confidence scores are the agent's estimates. Each new finding has
+   its own score. The summary shows a score only when there are no new findings.
 
 To [review a draft or rerun a review](docs/configuration.md#request-a-review),
 mention `@<slug>` (your GitHub App's slug) in a pull request comment or select

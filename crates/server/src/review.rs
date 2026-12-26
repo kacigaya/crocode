@@ -859,9 +859,7 @@ fn icon(name: &str) -> String {
 }
 
 fn image(name: &str, width: u8, alt: &str) -> String {
-    format!(
-        r#"<img src="{ICON_BASE}/{name}.svg" width="{width}" height="16" align="absmiddle" alt="{alt}">"#
-    )
+    format!(r#"<img src="{ICON_BASE}/{name}.svg" width="{width}" align="absmiddle" alt="{alt}">"#)
 }
 
 /// Marks that have a white `-dark` twin for GitHub's dark theme.
@@ -902,9 +900,7 @@ fn ecosystem(path: &str) -> Option<(&'static str, &'static str)> {
 
 fn confidence_bar(score: u8) -> String {
     let step = (u16::from(score.min(100)) + 5) / 10 * 10;
-    format!(
-        r#"<img src="{ICON_BASE}/confidence-{step}.svg" width="60" height="16" align="absmiddle" alt="">"#
-    )
+    format!(r#"<img src="{ICON_BASE}/confidence-{step}.svg" width="60" align="absmiddle" alt="">"#)
 }
 
 /// Splits `**Confidence:** N/100 (agent estimate). reason` into score and reason.
@@ -1194,12 +1190,14 @@ pub fn review_body(report: &Report<'_>, findings: &[Finding], all_in_body: bool)
     }
     if let Some(text) = section("Confidence") {
         let text = text.trim_start_matches("- ");
-        match parse_confidence(text) {
-            Some((score, reason)) => body.push_str(&format!(
+        match (parse_confidence(text), findings.is_empty()) {
+            (Some((score, reason)), true) => body.push_str(&format!(
                 "{} **{score}/100 confidence** · agent estimate\n{reason}\n\n",
                 confidence_bar(score)
             )),
-            None => body.push_str(&format!("{text}\n\n")),
+            (Some((_, reason)), false) => body.push_str(&format!("{reason}\n\n")),
+            (None, true) => body.push_str(&format!("{text}\n\n")),
+            (None, false) => {}
         }
     }
     if let Some(text) = section("Summary") {
@@ -1545,6 +1543,7 @@ mod tests {
         let head = head.lines().next().unwrap();
         assert!(head.contains(&format!("· other · {} npm · <picture>", icon("npm"))));
         assert!(head.contains("osv-dark.svg") && head.contains(r#"width="44""#));
+        assert!(!head.contains("height="));
         assert!(head.contains(r#"alt="OSV""#));
 
         assert_eq!(ecosystem("Cargo.lock"), Some(("cargo", "Cargo")));
@@ -1690,6 +1689,7 @@ mod tests {
             (100, 100),
         ] {
             assert!(confidence_bar(score).contains(&format!("/confidence-{step}.svg")));
+            assert!(!confidence_bar(score).contains("height="));
         }
         assert_eq!(
             parse_confidence("**Confidence:** 101/100 (agent estimate). x"),
@@ -1899,6 +1899,36 @@ mod tests {
         assert!(!clean_body.contains("Checks not run"));
         assert!(!clean_body.contains("Review these gaps manually"));
         assert!(!clean_body.contains("<details>"));
+    }
+
+    #[test]
+    fn review_with_new_findings_shows_only_the_finding_score() {
+        let mut f = finding(true, None);
+        f.body = "Evidence.\n\n**Confidence:** 70/100 (agent estimate). Traced caller.".into();
+        let summary = |confidence| format!("#### Confidence\n\n- **Confidence:** {confidence}");
+        let scored = summary("82/100 (agent estimate). Signatures are missing.");
+        let missing = summary("Not reported.");
+        let body = |summary: &str, findings: &[Finding], all_in_body| {
+            review_body(
+                &report(summary, clean(), Agent::Claude),
+                findings,
+                all_in_body,
+            )
+        };
+        let findings = [f];
+
+        let inline = body(&scored, &findings, false);
+        assert!(inline.contains("\n\nSignatures are missing.\n\n"));
+        assert!(!inline.contains("/100"));
+        assert!(!inline.contains("confidence-"));
+        assert!(!body(&missing, &findings, false).contains("Confidence"));
+
+        let fallback = body(&scored, &findings, true);
+        assert_eq!(fallback.matches("/100").count(), 1);
+        assert!(fallback.contains("**70**/100 confidence"));
+
+        assert!(body(&scored, &[], false).contains("**82/100 confidence**"));
+        assert!(body(&missing, &[], false).contains("**Confidence:** Not reported."));
     }
 
     fn full(total: usize) -> Coverage {

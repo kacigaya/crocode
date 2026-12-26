@@ -108,6 +108,7 @@ Official marks. Never redraw them. A finding on a manifest or lockfile shows its
 - Stored review summaries keep their emoji status labels, because the dashboard colours status cells from them (`web/components/review-report.tsx`). `STATUS_ICONS` in `crates/server/src/review.rs` swaps them for icons in the GitHub worker checks table. The GitHub verdict line takes its icon from `Verdict`: the top finding's severity, `medium` for manual review, `passed` when clean.
 - The user chose a tiered colour bar over a neutral gray bar and a continuous bar. Tier colours reuse the status palette.
 - Icons and bars use `align="absmiddle"` on the `<img>`, because GitHub strips CSS and baseline alignment looks raised beside text.
+- The `<img>` sets `width` but never `height`. GitHub puts a gray rounded background behind an image that has both. The height comes from the SVG's own `width` and `height`, so every file must keep them.
 - Files are published at permanent URLs. Old comments keep pointing at them, so never rename or remove them.
 
 ## Neighbors
