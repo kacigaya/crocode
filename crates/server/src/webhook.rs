@@ -455,12 +455,6 @@ async fn apply_suggestion(
     if pull.state != "open" {
         return Ok("The pull request is closed.".into());
     }
-    let same_repo = |r: &Option<crate::github::RepoId>| r.as_ref().map(|r| r.id);
-    if same_repo(&pull.head.repo).is_none()
-        || same_repo(&pull.head.repo) != same_repo(&pull.base.repo)
-    {
-        return Ok("CroCode cannot push to a fork. Apply the suggestion on GitHub instead.".into());
-    }
     let comment = gh.review_comment(thread).await?;
     let range = comment.range();
     let bot = format!("{slug}[bot]");
@@ -475,6 +469,12 @@ async fn apply_suggestion(
     // A fix names its own lines, so it does not need the comment position.
     if fix.is_none() && range.is_none() {
         return Ok("This comment is outdated. Request a new review.".into());
+    }
+    let same_repo = |r: &Option<crate::github::RepoId>| r.as_ref().map(|r| r.id);
+    if same_repo(&pull.head.repo).is_none()
+        || same_repo(&pull.head.repo) != same_repo(&pull.base.repo)
+    {
+        return Ok(fork_reply(suggestion.is_some()).into());
     }
     if suggestion.is_none() && fix.is_none() {
         return Ok(if db::request_fix(&state.db, request).await? {
@@ -525,6 +525,15 @@ async fn apply_suggestion(
             }
             None => Err(err),
         },
+    }
+}
+
+fn fork_reply(has_suggestion: bool) -> &'static str {
+    if has_suggestion {
+        "CroCode cannot push to a fork. Apply the suggestion on GitHub instead."
+    } else {
+        "CroCode cannot push to a fork, and this comment has no suggestion to apply on GitHub. \
+         Push the change to the fork branch yourself."
     }
 }
 
@@ -643,6 +652,13 @@ mod tests {
             assert!(!mentions(body, slug), "{body}");
         }
         assert!(!mentions("@ hello", ""));
+    }
+
+    #[test]
+    fn fork_reply_names_the_github_button_only_for_suggestions() {
+        assert!(fork_reply(true).contains("Apply the suggestion on GitHub"));
+        assert!(!fork_reply(false).contains("Apply the suggestion"));
+        assert!(fork_reply(false).contains("Push the change to the fork branch yourself."));
     }
 
     #[test]
